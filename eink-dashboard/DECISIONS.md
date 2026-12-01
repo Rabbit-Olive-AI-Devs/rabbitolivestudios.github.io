@@ -3088,6 +3088,65 @@ crests and zones `[4, 5, 11, 16]`. So **FotMob does answer a request from Cloudf
 which was the one thing a local run could not show. Still not seen: a match day, the off-season,
 and the page on the panel.
 
+### Follow-up (2026-12-01): the season has to be named, and an empty list is not history
+
+Checked the public feeds that morning. `.../all/teams/819/schedule` with no season answered
+HTTP 200 and `events: []`, while `season.year` on that same body was 2026. The same address
+with `?season=2026` answered 64 completed matches, the last a 2-2 at Coritiba on 29 November,
+form W W W D D. `?fixture=true` (no season) still listed the next match, Chapecoense. The loader
+treated the empty 200 as a real schedule and wrote it over the saved results, so the panel's
+last result, last five and unbeaten run went blank. `UNBEATEN 0` there was "no matches", not a
+loss. This supersedes only the unscoped results URL in the list above. The fixture URL is
+unchanged.
+
+The season is read from the Serie A standings calendar (`season` and `seasons`: year, start,
+end), not hardcoded. The window that contains now is the one requested. In the gap after one
+window ends and before the next starts, the season already underway is kept, so 31 December
+does not flip early. Saved results are kept whenever the chosen season answers with no
+completed match. Only when nothing is saved is the previous year on the calendar read, so a
+January with no matches yet still shows the run just finished. Once the new season has a
+completed match, that match is the history. With no completed match anywhere, the two cards
+say `UNAVAILABLE` instead of `NONE YET` and `UNBEATEN 0`. A real latest loss still reads
+`UNBEATEN 0`. The KV key stays `flamengo:v3:state`; the document shape did not change, and
+the next refresh fills a wiped entry.
+
+### Follow-up (2026-12-01, later): Globo when ESPN is empty, and FotMob is done
+
+FotMob's table legend (`fotmob.com/api/data/tltable`) now answers HTTP 401 `x-mas-rejected`,
+so the zone lines moved to Globo Esporte. ESPN stays the first source, season and all, because
+`all/teams/819/schedule?season=` still carries Libertadores, Copa do Brasil and Carioca. Globo
+is the spare for whatever ESPN did not return.
+
+The edition we know is one record: id `d1a37fa4-e948-43a6-ba53-ab24ab3a45b1`, slug
+`fase-unica-campeonato-brasileiro-2026`. A later year that is not in that list uses the
+previous edition; a year older than every edition is not asked for. Every Globo URL keeps its
+trailing slash. Without it the host redirects to an internal name. A 404 or any other failure
+is "no Globo", and the page keeps what it already saved.
+
+`classificacao/` is read on each refresh. Its row colours (`faixas_classificacao`) are the zone
+lines. The same body is the table and the next round (`lista_jogos`) only when ESPN's table or
+fixtures are missing. Finished rounds (`rodada/{N}/jogos/`) are walked backward from
+`rodada.atual`, at most 14 of them, only when ESPN has no completed match. Flamengo is team
+`262` there and is stored as ESPN's `819`, so the highlighted row and the win/draw/loss still
+agree. Other clubs keep Globo's id; a missing crest falls back to the short code, as before.
+Kickoff times are Brazil local with no offset (`America/Sao_Paulo`, UTC−3) and are stored as
+the UTC instant. If both feeds have no completed match, saved results stay. If nothing was
+ever saved, the cards still say `UNAVAILABLE`.
+
+### Follow-up (2026-12-01, evening): the agenda replaces the round walk
+
+The round-by-round `rodada/{N}/jogos/` walk above is superseded. It was Serie A only and cost
+up to 14 requests. Results and fixtures now fall back to one POST,
+`https://geql.globo.com/graphql`, operation `byTeamQuery` with `{ teamId: 262, limit: 80 }`.
+The query text is sent in the body; there is no persisted-query hash. `teamAgenda.past` is
+every finished match (Brasileirão, Libertadores, Copa do Brasil, Carioca, Recopa, Supercopa,
+Intercontinental, friendlies). `teamAgenda.future` is what is coming, including next season's
+Carioca. `firstContestant` is home and `secondContestant` is away. A future match with no
+`startHour` is kept on that date, at noon Brazil time so the Chicago date stays right, and the
+card prints the day without a clock. A missing `location` leaves the ground line off. ESPN is
+still asked first and wins whenever it has matches. `classificacao/` remains the table spare
+and the zone colours only.
+
 ## 71. The Series: A Graphic Novel Made Ahead of Time, Shown From R2 (v3.21.0, 2026-10-14)
 
 ### What it is

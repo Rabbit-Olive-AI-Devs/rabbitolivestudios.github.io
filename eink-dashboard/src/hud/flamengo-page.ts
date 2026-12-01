@@ -130,7 +130,7 @@ function drawMatch(c: Canvas, v: FlaView): void {
 
   const when = chicago(v.next.at);
   const room = c.w - left - 40;
-  plate(c, "plex15s", cx, 270, `${when.day} ${when.dayMonth}  ${when.time}`);
+  plate(c, "plex15s", cx, 270, v.next.untimed ? `${when.day} ${when.dayMonth}` : `${when.day} ${when.dayMonth}  ${when.time}`);
   if (v.next.venue) plate(c, "plex11m", cx, 290, fitWords("plex11m", v.next.venue, room, 1), 1);
   const stage = v.next.stage ? `  /  ${v.next.stage}` : "";
   plate(c, "plex11m", cx, 308, fitWords("plex11m", `${v.next.league}${stage}  /  ${v.next.where}`, room, 1), 1);
@@ -153,7 +153,7 @@ function drawCards(c: Canvas, v: FlaView): void {
     label(c, x[0], 444, fitWords("plex11m", `${versus} ${v.last.opponent}`, w, 1));
     label(c, x[0], 460, fitWords("plex11m", `${v.last.league}  ${chicago(v.last.at).dayMonth}`, w, 1));
   } else {
-    label(c, x[0], 400, "NONE YET");
+    label(c, x[0], 400, "UNAVAILABLE");
   }
 
   // Last five, oldest first: a black box is a win, a striped one a draw, an empty one a loss.
@@ -173,8 +173,12 @@ function drawCards(c: Canvas, v: FlaView): void {
     drawType(c, "plex13s", bx + 12, by + 17, f.outcome, { align: "center", white: f.outcome === "W" });
     drawType(c, "plex11m", bx + 12, by + 40, printable(f.opponent).slice(0, 3), { align: "center" });
   });
-  label(c, x[1], 446, "UNBEATEN");
-  drawType(c, "plex12s", x[1] + w - 4, 446, String(v.unbeaten), { align: "right" });
+  if (v.unbeaten === null) {
+    label(c, x[1], 446, "UNAVAILABLE");
+  } else {
+    label(c, x[1], 446, "UNBEATEN");
+    drawType(c, "plex12s", x[1] + w - 4, 446, String(v.unbeaten), { align: "right" });
+  }
   hline(c, x[1], 452, w - 4);
 
   label(c, x[2], 362, v.next?.live ? "KICKED OFF" : "KICKOFF IN");
@@ -185,7 +189,7 @@ function drawCards(c: Canvas, v: FlaView): void {
     const room = right - x[2] - measureType("plex11m", "THEN", 1) - 10;
     drawType(c, "plex12s", right, 430, fitWords("plex12s", `${v.then.opponent}  ${v.then.where}`, room), { align: "right" });
     hline(c, x[2], 436, right - x[2]);
-    label(c, x[2], 454, `${when.day} ${when.dayMonth}  ${when.time}`);
+    label(c, x[2], 454, v.then.untimed ? `${when.day} ${when.dayMonth}` : `${when.day} ${when.dayMonth}  ${when.time}`);
   }
 }
 

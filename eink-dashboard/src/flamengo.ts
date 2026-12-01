@@ -8,8 +8,11 @@
  * until four hours after, so a result lands soon after the whistle. That is at
  * most about a dozen writes a day (DECISIONS #62).
  *
- * ESPN's table does not say which places qualify for what, so the zone lines
- * come from FotMob's table legend, the one feed here that is not ESPN's.
+ * The results request names the season taken from ESPN's Serie A calendar.
+ * Without `?season=` the schedule answers 200 with no matches. Zone lines come
+ * from Globo's `faixas_classificacao` (FotMob's legend now answers 401). When
+ * ESPN has no completed matches or no fixtures, Globo's all-competitions
+ * agenda fills that piece. An empty list from both must not wipe a saved run.
  *
  * Club crests are fetched at refresh time and kept in the same entry as RGB
  * (hud/crest.ts). They are never committed to the repository.
@@ -26,9 +29,26 @@ export const FLAMENGO_ID = "819";
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer";
 const RESULTS_URL = `${ESPN}/all/teams/${FLAMENGO_ID}/schedule`;
 const FIXTURES_URL = `${RESULTS_URL}?fixture=true`;
+const resultsUrl = (season: number) => `${RESULTS_URL}?season=${season}`;
 const TABLE_URL = "https://site.api.espn.com/apis/v2/sports/soccer/bra.1/standings";
-/** FotMob's Serie A table; only its legend (which places lead where) is used. */
-const ZONES_URL = "https://www.fotmob.com/api/data/tltable?leagueId=268";
+/** Flamengo on Globo. ESPN's id stays 819 everywhere the page compares clubs. */
+const GLOBO_FLAMENGO_ID = "262";
+/**
+ * Serie A editions Globo will answer. A year that is not listed is not guessed
+ * into a slug: the previous edition is used, and a 404 from that leaves the
+ * saved entry alone.
+ */
+export interface GloboEdition { year: number; id: string; slug: string }
+export const GLOBO_EDITIONS: readonly GloboEdition[] = [
+  {
+    year: 2026,
+    id: "d1a37fa4-e948-43a6-ba53-ab24ab3a45b1",
+    slug: "fase-unica-campeonato-brasileiro-2026",
+  },
+];
+const GEQL_URL = "https://geql.globo.com/graphql";
+/** How many matches the agenda returns. Enough for the kept results and the cups. */
+const GEQL_LIMIT = 80;
 const teamUrl = (id: string) => `${ESPN}/all/teams/${encodeURIComponent(id)}`;
 const crestUrl = (id: string) =>
   `https://a.espncdn.com/combiner/i?img=/i/teamlogos/soccer/500/${encodeURIComponent(id)}.png&w=96&h=96`;
@@ -36,6 +56,8 @@ const crestUrl = (id: string) =>
 const USER_AGENT = "eink-dashboard (personal project)";
 const KV_TTL_SECONDS = 604800;
 const HOUR = 3_600_000;
+/** America/Sao_Paulo has been UTC−3 all year since 2019. Globo sends that clock with no offset. */
+const SAO_PAULO_OFFSET_MS = 3 * HOUR;
 /** How old the entry may get on a quiet day. */
 const QUIET_TTL_MS = 6 * HOUR;
 /** How old it may get while a match is on or has just ended. */
@@ -62,6 +84,8 @@ export interface FlaMatch {
   awayScore: number | null;
   done: boolean;
   venue?: string;
+  /** The date is known and the kickoff time is not. `at` is noon in Brazil, for ordering. */
+  untimed?: boolean;
 }
 
 export interface FlaRow {
@@ -184,20 +208,224 @@ export function parseZones(json: unknown, clubs: number): number[] | null {
   return ends.length ? ends : null;
 }
 
+/**
+ * The edition to ask Globo for. The requested year when we know its slug;
+ * otherwise the latest older edition. A future year with no slug does not
+ * invent a URL. No year at all uses the latest edition we do know.
+ */
+export function globoEditionFor(year: number | null): GloboEdition | null {
+  const editions = [...GLOBO_EDITIONS].sort((a, b) => a.year - b.year);
+  if (editions.length === 0) return null;
+  if (year === null) return editions[editions.length - 1];
+  return editions.find((e) => e.year === year) ?? [...editions].reverse().find((e) => e.year < year) ?? null;
+}
+
+const globoBase = (edition: GloboEdition) =>
+  `https://api.globoesporte.globo.com/tabela/${edition.id}/fase/${edition.slug}`;
+
+/** Trailing slash is required: without it Globo redirects to an internal host. */
+export function globoClassificacaoUrl(edition: GloboEdition): string {
+  return `${globoBase(edition)}/classificacao/`;
+}
+
+/**
+ * A Brazil-local clock with no offset (`2026-11-29T16:00`). Returns epoch
+ * milliseconds, or NaN when it is not a clock. A value that already carries Z
+ * or an offset is parsed as that instant.
+ */
+export function globoInstant(value: unknown): number {
+  const s = str(value);
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : NaN;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (!m) return NaN;
+  const asUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
+  return Number.isFinite(asUtc) ? asUtc + SAO_PAULO_OFFSET_MS : NaN;
+}
+
+/** The agenda query, sent in full. Globo does not need a persisted-query hash. */
+const GEQL_QUERY = `query byTeamQuery($teamId: Int!, $limit: TeamChampionshipMatchesLimit = 80) {
+  teamAgenda(teamId: $teamId, limit: $limit) {
+    past: items(filter: { moment: PAST }) { ...soccerEvent }
+    future: items(filter: { moment: FUTURE }) { ...soccerEvent }
+  }
+}
+fragment soccerEvent on SoccerEvent {
+  match {
+    id
+    startDate
+    startHour
+    round
+    moment
+    result
+    scoreboard { home away penalty { home away } }
+    firstContestant { ... on Team { id popularName name } }
+    secondContestant { ... on Team { id popularName name } }
+    phase { name championshipEdition { championship { name } } }
+    location { popularName }
+  }
+}`;
+
+export function globoAgendaBody(): string {
+  return JSON.stringify({
+    operationName: "byTeamQuery",
+    query: GEQL_QUERY,
+    variables: { teamId: Number(GLOBO_FLAMENGO_ID), limit: GEQL_LIMIT },
+  });
+}
+
+function agendaSide(v: unknown): FlaTeam | null {
+  const t = obj(v);
+  const raw = str(t.id);
+  const name = str(t.popularName) || str(t.name);
+  if (!raw || !name) return null;
+  return { id: raw === GLOBO_FLAMENGO_ID ? FLAMENGO_ID : raw, name, abbr: name.slice(0, 3).toUpperCase() };
+}
+
+/** A phase such as "Final". "Fase única" is the league itself and is not a round. */
+function agendaStage(name: string): string {
+  return /^fase única$/i.test(name) ? "" : name;
+}
+
+function agendaMatch(raw: unknown, done: boolean): FlaMatch | null {
+  const m = obj(obj(raw).match);
+  const home = agendaSide(m.firstContestant);
+  const away = agendaSide(m.secondContestant);
+  const id = str(m.id);
+  const date = str(m.startDate);
+  if (!id || !home || !away || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const hour = str(m.startHour);
+  const clock = /^(\d{2}):(\d{2})/.exec(hour);
+  const untimed = !clock;
+  const at = globoInstant(clock ? `${date}T${clock[1]}:${clock[2]}:00` : `${date}T12:00:00`);
+  if (!Number.isFinite(at)) return null;
+  const board = obj(m.scoreboard);
+  const homeScore = score(board.home);
+  const awayScore = score(board.away);
+  const finished = done && homeScore !== null && awayScore !== null;
+  const phase = obj(m.phase);
+  const league = str(obj(obj(phase.championshipEdition).championship).name);
+  const stage = agendaStage(str(phase.name));
+  const venue = str(obj(m.location).popularName);
+  return {
+    id, at, league, home, away,
+    homeScore: finished ? homeScore : null, awayScore: finished ? awayScore : null, done: finished,
+    ...(stage ? { stage } : {}), ...(venue ? { venue } : {}), ...(untimed ? { untimed: true } : {}),
+  };
+}
+
+/** Completed and upcoming matches from Globo's all-competitions agenda. */
+export function parseGloboAgenda(json: unknown): { past: FlaMatch[]; future: FlaMatch[] } {
+  const agenda = obj(obj(json).data).teamAgenda ?? obj(json).teamAgenda;
+  const past = list(obj(agenda).past).map((item) => agendaMatch(item, true)).filter((m): m is FlaMatch => !!m && m.done);
+  const future = list(obj(agenda).future).map((item) => agendaMatch(item, false)).filter((m): m is FlaMatch => !!m && !m.done);
+  return {
+    past: past.sort((a, b) => a.at - b.at),
+    future: future.sort((a, b) => a.at - b.at),
+  };
+}
+
+/** The Serie A table from `classificacao`. Flamengo's id is rewritten to ESPN's. */
+export function parseGloboTable(json: unknown): FlaRow[] {
+  const rows: FlaRow[] = [];
+  for (const raw of list(obj(json).classificacao)) {
+    const e = obj(raw);
+    const globoId = str(e.equipe_id);
+    const id = globoId === GLOBO_FLAMENGO_ID ? FLAMENGO_ID : globoId;
+    const name = str(e.nome_popular);
+    const nums = {
+      pos: Number(e.ordem), p: Number(e.jogos), w: Number(e.vitorias),
+      d: Number(e.empates), l: Number(e.derrotas), pts: Number(e.pontos), diff: Number(e.saldo_gols),
+    };
+    if (!id || !name || Object.values(nums).some((v) => !Number.isFinite(v))) continue;
+    const gd = nums.diff > 0 ? `+${nums.diff}` : String(nums.diff);
+    rows.push({ pos: nums.pos, id, name, p: nums.p, w: nums.w, d: nums.d, l: nums.l, gd, pts: nums.pts });
+  }
+  return rows.sort((a, b) => a.pos - b.pos);
+}
+
+/**
+ * Where the table's colours change, from each row's `faixa_classificacao_cor`
+ * (Libertadores, Pré-Libertadores, Sul-Americana, none, relegation). Places are
+ * 1-based, matching the table. Null when the colours are missing.
+ */
+export function parseGloboZones(json: unknown, clubs: number): number[] | null {
+  const rows = list(obj(json).classificacao)
+    .map((r) => obj(r))
+    .filter((r) => Number.isInteger(Number(r.ordem)))
+    .sort((a, b) => Number(a.ordem) - Number(b.ordem));
+  if (rows.length < 2 || clubs < 2) return null;
+  const color = (r: Obj) => str(r.faixa_classificacao_cor);
+  const ends: number[] = [];
+  const n = Math.min(clubs, rows.length);
+  for (let i = 0; i < n - 1; i++) if (color(rows[i]) !== color(rows[i + 1])) ends.push(Number(rows[i].ordem));
+  return ends.length ? ends : null;
+}
+
+/** One season on Serie A's calendar, as the standings feed dates it. */
+export interface FlaSeason { year: number; start: number; end: number }
+
+/**
+ * Seasons from the standings answer: the `seasons` list, plus the current
+ * `season` when that year is not already listed. Entries without a year and a
+ * real window are left out.
+ */
+export function parseSeasons(json: unknown): FlaSeason[] {
+  const root = obj(json);
+  const raw = [...list(root.seasons)];
+  if (root.season && typeof root.season === "object") raw.push(root.season);
+  const byYear = new Map<number, FlaSeason>();
+  for (const item of raw) {
+    const s = obj(item);
+    const year = Number(s.year);
+    const start = Date.parse(str(s.startDate));
+    const end = Date.parse(str(s.endDate));
+    if (!Number.isInteger(year) || year < 1900 || year > 2200) continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    if (!byYear.has(year)) byYear.set(year, { year, start, end });
+  }
+  return [...byYear.values()].sort((a, b) => a.year - b.year);
+}
+
+/**
+ * The season `now` falls in. In the gap after one window ends and before the
+ * next opens (the December–January break) this stays on the season that has
+ * already started, so the year does not flip early.
+ */
+export function seasonYearAt(seasons: readonly FlaSeason[], now: number): number | null {
+  if (seasons.length === 0) return null;
+  const ordered = [...seasons].sort((a, b) => a.start - b.start || a.year - b.year);
+  const open = ordered.filter((s) => now >= s.start && now < s.end);
+  if (open.length) return open[open.length - 1].year;
+  const started = ordered.filter((s) => s.start <= now);
+  if (started.length) return started[started.length - 1].year;
+  return ordered[0].year;
+}
+
+function earlierYear(seasons: readonly FlaSeason[], year: number): number | null {
+  let best: number | null = null;
+  for (const s of seasons) if (s.year < year && (best === null || s.year > best)) best = s.year;
+  return best;
+}
+
 // --- Loading ------------------------------------------------------------------
 
 export interface FlaSources {
-  /** Parsed JSON, or null when the feed could not be read. */
-  json: (url: string) => Promise<unknown>;
+  /** Parsed JSON, or null when the feed could not be read. `body` is a POST. */
+  json: (url: string, body?: string) => Promise<unknown>;
   /** A club's crest as RGB, or null. */
   crest: (teamId: string) => Promise<string | null>;
 }
 
 const live: FlaSources = {
-  async json(url) {
+  async json(url, body) {
     try {
-      // FotMob answers 403 to a request that names no client at all.
-      const res = await fetchWithTimeout(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT } }, 8000);
+      // A feed that names no client is often refused. Globo and the old zone host both do this.
+      const headers: Record<string, string> = { Accept: "application/json", "User-Agent": USER_AGENT };
+      if (body) headers["Content-Type"] = "application/json";
+      const res = await fetchWithTimeout(url, { method: body ? "POST" : "GET", headers, ...(body ? { body } : {}) }, 8000);
       if (!res.ok) console.error(`Flamengo: ${url} answered ${res.status}`);
       return res.ok ? await res.json() : null;
     } catch (err) {
@@ -217,33 +445,75 @@ const live: FlaSources = {
 };
 
 /**
- * Read everything afresh. A feed that fails keeps what `previous` had for it;
- * returns null only when there is nothing at all to show. Never throws.
+ * Read everything afresh. ESPN stays first, so a working season still carries
+ * every competition. Globo's classification is the zone colours, and the spare
+ * table. Its agenda is the spare results and fixtures, across every competition,
+ * only when ESPN's copy is missing. An empty list from both keeps saved results.
+ * With nothing saved, the previous ESPN season is tried. Returns null only when
+ * there is nothing at all to show. Never throws.
  */
 export async function loadFlamengo(
   now: number, previous: FlaState | null, src: FlaSources = live,
 ): Promise<FlaState | null> {
   try {
-    const [resultsJson, fixturesJson, tableJson, zonesJson] = await Promise.all([
-      src.json(RESULTS_URL), src.json(FIXTURES_URL), src.json(TABLE_URL), src.json(ZONES_URL),
+    const [fixturesJson, tableJson] = await Promise.all([
+      src.json(FIXTURES_URL), src.json(TABLE_URL),
     ]);
-    if (!resultsJson && !fixturesJson && !tableJson) return null;
+    const seasons = parseSeasons(tableJson);
+    const fromCalendar = seasonYearAt(seasons, now);
+    const edition = globoEditionFor(fromCalendar);
+    // A dead standings feed still names a season: the Globo edition we know.
+    const year = fromCalendar ?? edition?.year ?? null;
+    // The season has to be known before the results request. The classification
+    // feed is the zone legend, and the spare table and fixture list.
+    const [resultsJson, classJson] = await Promise.all([
+      year === null ? Promise.resolve(null) : src.json(resultsUrl(year)),
+      edition ? src.json(globoClassificacaoUrl(edition)) : Promise.resolve(null),
+    ]);
+    const feedsDown = !resultsJson && !fixturesJson && !tableJson && !classJson;
+    const saved = (previous?.results ?? []).filter((m) => m.done);
+    let doneMatches = resultsJson ? parseSchedule(resultsJson).filter((m) => m.done) : [];
+    const espnFixtures = fixturesJson ? parseSchedule(fixturesJson) : null;
+    const needAgenda = doneMatches.length === 0 || !(espnFixtures && espnFixtures.some((m) => !m.done));
+    const agenda = needAgenda ? parseGloboAgenda(await src.json(GEQL_URL, globoAgendaBody())) : { past: [], future: [] };
+    // Nothing answered anywhere: do not write a new entry over the saved one.
+    if (feedsDown && agenda.past.length === 0 && agenda.future.length === 0) return null;
+    if (doneMatches.length === 0 && agenda.past.length) doneMatches = agenda.past;
+    if (doneMatches.length === 0 && saved.length > 0) {
+      if (resultsJson || classJson) {
+        const window = seasons.find((s) => s.year === year);
+        const savedThisSeason = window ? saved.some((m) => m.at >= window.start && m.at < window.end) : true;
+        if (savedThisSeason) console.error(`Flamengo: season ${year ?? "unknown"} had no completed matches; keeping saved results`);
+      }
+      doneMatches = saved;
+    } else if (doneMatches.length === 0 && resultsJson && year !== null) {
+      const prevYear = earlierYear(seasons, year);
+      const earlierJson = prevYear === null ? null : await src.json(resultsUrl(prevYear));
+      const older = earlierJson ? parseSchedule(earlierJson).filter((m) => m.done) : [];
+      if (older.length) doneMatches = older;
+    }
 
-    // A match can sit in either list while it is being played, so pool them.
+    const fixtureMatches = espnFixtures && espnFixtures.some((m) => !m.done)
+      ? espnFixtures
+      : agenda.future.length ? agenda.future : previous?.fixtures ?? [];
+
+    // Completed matches come from the season schedule, or from Globo's agenda
+    // when that schedule is empty. Upcoming matches stay on ESPN's fixture feed
+    // while it has any, so the agenda cannot change a next match ESPN already
+    // named. A match that has just finished is the done copy.
     const byId = new Map<string, FlaMatch>();
-    const pooled = [
-      ...(resultsJson ? parseSchedule(resultsJson) : previous?.results ?? []),
-      ...(fixturesJson ? parseSchedule(fixturesJson) : previous?.fixtures ?? []),
-    ];
+    const pooled = [...doneMatches, ...fixtureMatches];
     for (const m of pooled) if (!byId.get(m.id)?.done) byId.set(m.id, m);
     const all = [...byId.values()].sort((a, b) => a.at - b.at);
     const results = all.filter((m) => m.done).slice(-KEPT_RESULTS);
     const fixtures = all.filter((m) => !m.done && m.at > now - MATCH_WINDOW_MS).slice(0, KEPT_FIXTURES);
 
     const parsedTable = tableJson ? parseTable(tableJson) : [];
-    const table = parsedTable.length ? parsedTable : previous?.table ?? [];
-    // Unknown zones draw no lines; they are never guessed.
-    const zones = parseZones(zonesJson, table.length) ?? previous?.zones ?? [];
+    const globoTable = classJson ? parseGloboTable(classJson) : [];
+    const table = parsedTable.length ? parsedTable : globoTable.length ? globoTable : previous?.table ?? [];
+    // Unknown zones draw no lines; they are never guessed. Globo's colours
+    // replace FotMob, which now answers 401.
+    const zones = (classJson ? parseGloboZones(classJson, table.length) : null) ?? previous?.zones ?? [];
 
     // Only the two clubs of the next match need a crest and a league position.
     const next = fixtures[0];
@@ -343,24 +613,34 @@ export interface FlaView {
   next: {
     home: FlaSide; away: FlaSide; at: number; venue: string;
     league: string; stage: string; where: "HOME" | "AWAY"; live: boolean;
+    /** The date is known and the kickoff clock is not. */
+    untimed?: boolean;
   } | null;
   /** "1D 22H", "5H 12M", "45M" or "LIVE"; empty with no next match. */
   countdown: string;
-  then: { opponent: string; where: "HOME" | "AWAY"; at: number } | null;
+  then: { opponent: string; where: "HOME" | "AWAY"; at: number; untimed?: boolean } | null;
   /** `score` reads home-away, as scores are printed. */
   last: { score: string; outcome: Outcome; opponent: string; where: "HOME" | "AWAY"; league: string; at: number } | null;
   /** Up to five, oldest first. */
   form: { outcome: Outcome; opponent: string }[];
-  /** Matches in a row without losing, counting back from the latest. */
-  unbeaten: number;
+  /** Matches in a row without losing, counting back from the latest. Null when no completed match is known. */
+  unbeaten: number | null;
   /** Whole days since the data was read, when that is a day or more. */
   staleDays: number;
 }
 
 const LEAGUE_NAMES: Record<string, string> = {
   "Brazilian Serie A": "SERIE A",
+  "Campeonato Brasileiro": "SERIE A",
   "CONMEBOL Libertadores": "COPA LIBERTADORES",
+  "Taça Conmebol Libertadores": "COPA LIBERTADORES",
   "CONMEBOL Sudamericana": "COPA SUDAMERICANA",
+  "Copa do Brasil": "COPA DO BRASIL",
+  "Campeonato Carioca": "CARIOCA",
+  "Recopa Sul-Americana": "RECOPA",
+  "Supercopa do Brasil": "SUPERCOPA",
+  "Copa Intercontinental": "COPA INTERCONTINENTAL",
+  "Amistosos": "AMISTOSOS",
 };
 
 export function leagueName(name: string): string {
@@ -406,8 +686,11 @@ export function flamengoView(s: FlaState | null, now: number): FlaView {
     return { ...t, rank, ...(crest ? { crest } : {}) };
   };
 
-  let unbeaten = 0;
-  for (let i = results.length - 1; i >= 0 && outcomeOf(results[i]) !== "L"; i--) unbeaten++;
+  let unbeaten: number | null = null;
+  if (results.length) {
+    unbeaten = 0;
+    for (let i = results.length - 1; i >= 0 && outcomeOf(results[i]) !== "L"; i--) unbeaten++;
+  }
 
   return {
     pill: us ? `${ordinal(us.pos)}  /  ${us.pts} PTS` : "FLAMENGO",
@@ -417,10 +700,14 @@ export function flamengoView(s: FlaState | null, now: number): FlaView {
     next: nextMatch ? {
       home: side(nextMatch.home), away: side(nextMatch.away), at: nextMatch.at, venue: nextMatch.venue ?? "",
       league: leagueName(nextMatch.league), stage: (nextMatch.stage ?? "").toUpperCase(),
-      where: whereOf(nextMatch), live: now >= nextMatch.at,
+      where: whereOf(nextMatch), live: !nextMatch.untimed && now >= nextMatch.at,
+      ...(nextMatch.untimed ? { untimed: true } : {}),
     } : null,
-    countdown: !nextMatch ? "" : now >= nextMatch.at ? "LIVE" : countdown(nextMatch.at - now),
-    then: thenMatch ? { opponent: opponentOf(thenMatch).name, where: whereOf(thenMatch), at: thenMatch.at } : null,
+    countdown: !nextMatch ? "" : nextMatch.untimed ? "" : now >= nextMatch.at ? "LIVE" : countdown(nextMatch.at - now),
+    then: thenMatch ? {
+      opponent: opponentOf(thenMatch).name, where: whereOf(thenMatch), at: thenMatch.at,
+      ...(thenMatch.untimed ? { untimed: true } : {}),
+    } : null,
     last: lastMatch ? {
       score: `${lastMatch.homeScore}-${lastMatch.awayScore}`, outcome: outcomeOf(lastMatch),
       opponent: opponentOf(lastMatch).name, where: whereOf(lastMatch), league: leagueName(lastMatch.league), at: lastMatch.at,
