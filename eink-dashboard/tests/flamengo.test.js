@@ -384,6 +384,60 @@ test("a latest loss is an unbeaten run of 0, which is not the unavailable state"
   assert.equal(v.unbeaten, 0);
 });
 
+test("an unbeaten run longer than twelve is kept, including a 0-0 that went to penalties", async () => {
+  const events = [];
+  for (let i = 0; i < 18; i++) {
+    const at = new Date(Date.UTC(2026, 9, 30 - i, 19, 0, 0)).toISOString();
+    const opp = club(String(5000 + i), "OPP", `Opponent ${i}`);
+    const ours = i === 7 ? [0, 0] : [2, 0];
+    const home = i % 2 === 0;
+    const score = home ? ours : [ours[1], ours[0]];
+    const league = i % 3 === 0 ? LIBERTADORES : SERIE_A;
+    events.push(event(`u${i}`, at, league, home ? FLA : opp, home ? opp : FLA, score));
+  }
+  events.push(event("loss", "2026-10-12T19:00:00Z", SERIE_A, FLA, club("5099", "OLD", "Oldtown"), [0, 1]));
+  const dec = Date.parse("2026-12-01T13:50:00Z");
+  const s = await fla.loadFlamengo(dec, null, sources({ results: { events } }));
+  assert.equal(s.results.length, 19, "the loss and all eighteen are saved, not only the last twelve");
+  assert.equal(s.results[0].id, "loss");
+  const draw = s.results.find((m) => m.homeScore === 0 && m.awayScore === 0);
+  assert.ok(draw, "the regulation 0-0 is kept with those scores");
+  const v = fla.flamengoView(s, dec);
+  assert.equal(v.unbeaten, 18);
+  assert.equal(v.form.length, 5);
+  assert.ok(v.form.every((f) => f.outcome === "W"), "the last five are the five newest, and the 0-0 sits further back");
+
+  const shootout = agendaMatch(
+    880, "2026-11-29", "16:00:00",
+    { id: 262, name: "Flamengo" }, { id: 401, name: "Northside" },
+    [0, 0], "Copa do Brasil", "Final", "Maracana",
+  );
+  shootout.match.scoreboard.penalty = { home: 3, away: 4 };
+  const parsed = fla.parseGloboAgenda({ data: { teamAgenda: { past: [shootout], future: [] } } });
+  assert.deepEqual([parsed.past[0].homeScore, parsed.past[0].awayScore], [0, 0], "penalties are not the result");
+  const again = fla.flamengoView({ ...s, results: [...s.results.slice(0, -1), parsed.past[0]] }, dec);
+  assert.equal(again.last.score, "0-0");
+  assert.equal(again.last.outcome, "D");
+  assert.equal(again.unbeaten, 18);
+  assert.equal(again.form.length, 5);
+});
+
+test("completed history is capped at a season window, so an older loss beyond it drops off", async () => {
+  const events = [];
+  for (let i = 0; i < 81; i++) {
+    const at = new Date(Date.UTC(2026, 0, 1 + i, 19, 0, 0)).toISOString();
+    const opp = club(String(6000 + i), "OPP", `Opponent ${i}`);
+    events.push(event(`w${i}`, at, SERIE_A, FLA, opp, i === 0 ? [0, 1] : [1, 0]));
+  }
+  const dec = Date.parse("2026-12-01T13:50:00Z");
+  const s = await fla.loadFlamengo(dec, null, sources({ results: { events } }));
+  assert.equal(s.results.length, 80);
+  assert.equal(s.results[0].id, "w1", "the oldest loss is the one match past the window");
+  const v = fla.flamengoView(s, dec);
+  assert.equal(v.unbeaten, 80);
+  assert.equal(v.form.length, 5);
+});
+
 test("an empty schedule keeps saved results and does not touch fixtures or the table", async () => {
   const first = await fla.loadFlamengo(NOW, null, sources());
   const older = { events: [event("old", "2025-11-01T19:00Z", SERIE_A, FLA, club("9", "OLD", "Oldtown"), [1, 0])] };
@@ -652,6 +706,35 @@ test("ordinals and league names", () => {
   assert.equal(fla.leagueName("Copa do Brasil"), "COPA DO BRASIL");
 });
 
+/** A 20-club table. Places are stored out of order so the clinch uses rank, not array order. */
+function leagueTable(first, second) {
+  const row = (pos, id, name, p, pts) => ({ pos, id, name, p, w: 0, d: 0, l: 0, gd: "0", pts });
+  const rows = [row(2, "102", "Southside", second.p, second.pts)];
+  for (let pos = 3; pos <= 20; pos++) rows.push(row(pos, String(100 + pos), `Club ${pos}`, 30, 10));
+  rows.push(row(1, "101", "Northside", first.p, first.pts));
+  return rows;
+}
+
+test("first place has clinched only when second cannot catch them, and a tie is not enough", () => {
+  const clinched = leagueTable({ p: 37, pts: 80 }, { p: 37, pts: 70 });
+  assert.equal(fla.titleClinched(clinched), true, "70 plus one win is 73, short of 80");
+  assert.equal(fla.flamengoView({
+    fetchedAt: NOW, table: clinched, zones: [], results: [], fixtures: [], standing: {}, crests: {},
+  }, NOW).champion, true);
+
+  const catchable = leagueTable({ p: 37, pts: 70 }, { p: 36, pts: 68 });
+  assert.equal(fla.titleClinched(catchable), false, "68 plus two wins is 74, past 70");
+  assert.equal(fla.flamengoView({
+    fetchedAt: NOW, table: catchable, zones: [], results: [], fixtures: [], standing: {}, crests: {},
+  }, NOW).champion, false);
+
+  const level = leagueTable({ p: 37, pts: 70 }, { p: 37, pts: 67 });
+  assert.equal(fla.titleClinched(level), false, "67 plus one win ties 70, and tie-breakers are not guessed");
+  assert.equal(fla.titleClinched(clinched.slice(0, 1)), false);
+  assert.equal(fla.titleClinched([]), false);
+  assert.equal(fla.flamengoView(null, NOW).champion, false);
+});
+
 // --- Crests ---------------------------------------------------------------------
 
 /** A 96x96 RGBA PNG: an opaque black square in the middle of full transparency. */
@@ -762,6 +845,30 @@ function paints(canvas, face, text, spacing, y0 = 0) {
   return false;
 }
 
+/** True when `text` is white on a black field, so a blank gap does not count as the word. */
+function paintsChip(canvas, face, text, y0 = 0) {
+  const info = fonts.FACES[face];
+  const probe = cv.createCanvas();
+  const baseline = info.baseline + 2;
+  const width = type.drawType(probe, face, 0, baseline, text);
+  const top = baseline - info.baseline;
+  const cells = [];
+  for (let y = 0; y < info.height; y++) {
+    for (let x = 0; x < width; x++) cells.push([x, y, probe.px[(top + y) * probe.w + x] === 0]);
+  }
+  assert.ok(cells.some((cell) => cell[2]), `${text} has glyphs`);
+  for (let y = y0; y <= canvas.h - info.height; y++) {
+    for (let x = 0; x <= canvas.w - width; x++) {
+      let ok = true;
+      for (const [dx, dy, on] of cells) {
+        if (canvas.px[(y + dy) * canvas.w + (x + dx)] !== (on ? 1 : 0)) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+  }
+  return false;
+}
+
 test("missing history says unavailable, and a known run still says unbeaten", async () => {
   assert.ok(type.measureType("plex11m", "UNAVAILABLE", 1) <= 140, "the word fits the card");
   const known = await fla.loadFlamengo(NOW, null, sources());
@@ -785,6 +892,50 @@ test("missing history says unavailable, and a known run still says unbeaten", as
   );
   assert.equal(paints(loss, "plex11m", "UNBEATEN", 1, 330), true);
   assert.equal(paints(loss, "plex11m", "UNAVAILABLE", 1, 330), false);
+});
+
+test("CHAMPION is drawn in the table header only when first place has clinched", async () => {
+  const state = await fla.loadFlamengo(NOW, null, sources());
+  const view = fla.flamengoView(state, NOW);
+  assert.equal(view.champion, false, "the ordinary table can still be caught");
+  const quiet = page.drawFlamengoPage(view, new Date(NOW));
+  const marked = page.drawFlamengoPage({ ...view, champion: true }, new Date(NOW));
+
+  // The chip measured for plex12s "CHAMPION": 12px after [SERIE A], 8px of pad each side.
+  const box = { x: 109, y: 46, w: 72, h: 19 };
+  for (let y = box.y; y < box.y + box.h; y++) {
+    for (let x = box.x; x < box.x + box.w; x++) assert.equal(quiet.px[y * quiet.w + x], 1, `gap pixel ${x},${y} stays paper`);
+  }
+  assert.equal(paintsChip(quiet, "plex12s", "CHAMPION", 40), false);
+  assert.equal(paintsChip(marked, "plex12s", "CHAMPION", 40), true);
+  assert.equal(paints(marked, "plex15m", "[SERIE A]", 0), true);
+  assert.equal(paints(marked, "plex11m", "PLAYED 30 OF 38", 1), true);
+
+  const changed = [];
+  for (let y = 0; y < quiet.h; y++) {
+    for (let x = 0; x < quiet.w; x++) {
+      if (quiet.px[y * quiet.w + x] !== marked.px[y * marked.w + x]) changed.push([x, y]);
+    }
+  }
+  assert.ok(changed.length > 40);
+  for (const [x, y] of changed) {
+    assert.ok(x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h, `pixel ${x},${y} moved outside the chip`);
+  }
+
+  const open = fla.flamengoView({
+    fetchedAt: NOW, table: leagueTable({ p: 37, pts: 70 }, { p: 36, pts: 68 }),
+    zones: [], results: [], fixtures: [], standing: {}, crests: {},
+  }, NOW);
+  const closed = fla.flamengoView({
+    fetchedAt: NOW, table: leagueTable({ p: 37, pts: 80 }, { p: 37, pts: 70 }),
+    zones: [], results: [], fixtures: [], standing: {}, crests: {},
+  }, NOW);
+  const openPage = page.drawFlamengoPage(open, new Date(NOW));
+  const closedPage = page.drawFlamengoPage(closed, new Date(NOW));
+  assert.equal(paintsChip(openPage, "plex12s", "CHAMPION", 40), false);
+  assert.equal(paintsChip(closedPage, "plex12s", "CHAMPION", 40), true);
+  assert.equal(paints(openPage, "plex15m", "[SERIE A]", 0), true);
+  assert.equal(paints(closedPage, "plex15m", "[SERIE A]", 0), true);
 });
 
 test("/desk/flamengo answers with one self-contained page, even when ESPN is silent", async () => {

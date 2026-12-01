@@ -65,7 +65,13 @@ const MATCH_TTL_MS = HOUR / 2;
 /** From kickoff, how long a match keeps the short refresh and counts as the one being played. */
 const MATCH_WINDOW_MS = 4 * HOUR;
 const COLD_BUDGET_MS = 6000;
-const KEPT_RESULTS = 12;
+/**
+ * Completed matches kept, oldest dropped first. A season across every
+ * competition fits in this window, which is also how many matches Globo's
+ * agenda returns. The unbeaten run is counted over all of them. The card
+ * still shows five.
+ */
+const KEPT_RESULTS = 80;
 const KEPT_FIXTURES = 4;
 
 export interface FlaTeam { id: string; name: string; abbr: string }
@@ -505,6 +511,7 @@ export async function loadFlamengo(
     const pooled = [...doneMatches, ...fixtureMatches];
     for (const m of pooled) if (!byId.get(m.id)?.done) byId.set(m.id, m);
     const all = [...byId.values()].sort((a, b) => a.at - b.at);
+    // The whole kept window, not a short tail: the unbeaten run walks every one.
     const results = all.filter((m) => m.done).slice(-KEPT_RESULTS);
     const fixtures = all.filter((m) => !m.done && m.at > now - MATCH_WINDOW_MS).slice(0, KEPT_FIXTURES);
 
@@ -625,6 +632,8 @@ export interface FlaView {
   form: { outcome: Outcome; opponent: string }[];
   /** Matches in a row without losing, counting back from the latest. Null when no completed match is known. */
   unbeaten: number | null;
+  /** First place cannot be caught on points. A tie at the maximum is not a clinch. */
+  champion: boolean;
   /** Whole days since the data was read, when that is a day or more. */
   staleDays: number;
 }
@@ -670,6 +679,22 @@ function outcomeOf(m: FlaMatch): Outcome {
 const opponentOf = (m: FlaMatch): FlaTeam => (m.home.id === FLAMENGO_ID ? m.away : m.home);
 const whereOf = (m: FlaMatch): "HOME" | "AWAY" => (m.home.id === FLAMENGO_ID ? "HOME" : "AWAY");
 
+/**
+ * First place has finished the season on points alone. `totalRounds` is the
+ * leader's games played, or a full home-and-away season when that is longer
+ * (38 for 20 clubs). Second place must be strictly short of first even after
+ * winning every game left. Equal points are not a clinch: tie-breakers are
+ * not guessed. Any club can lead. The year is not part of it.
+ */
+export function titleClinched(table: readonly FlaRow[]): boolean {
+  if (table.length < 2) return false;
+  const ranked = [...table].sort((a, b) => a.pos - b.pos);
+  const first = ranked[0];
+  const second = ranked[1];
+  const totalRounds = Math.max(first.p, (table.length - 1) * 2);
+  return second.pts + (totalRounds - second.p) * 3 < first.pts;
+}
+
 export function flamengoView(s: FlaState | null, now: number): FlaView {
   const table = s?.table ?? [];
   const us = table.find((r) => r.id === FLAMENGO_ID);
@@ -714,6 +739,7 @@ export function flamengoView(s: FlaState | null, now: number): FlaView {
     } : null,
     form: results.slice(-5).map((m) => ({ outcome: outcomeOf(m), opponent: opponentOf(m).abbr })),
     unbeaten,
+    champion: titleClinched(table),
     staleDays: s ? Math.floor((now - s.fetchedAt) / (24 * HOUR)) : 0,
   };
 }
