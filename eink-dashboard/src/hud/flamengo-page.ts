@@ -153,7 +153,7 @@ function drawCards(c: Canvas, v: FlaView): void {
     label(c, x[0], 444, fitWords("plex11m", `${versus} ${v.last.opponent}`, w, 1));
     label(c, x[0], 460, fitWords("plex11m", `${v.last.league}  ${chicago(v.last.at).dayMonth}`, w, 1));
   } else {
-    label(c, x[0], 400, "NONE YET");
+    label(c, x[0], 400, "UNAVAILABLE");
   }
 
   // Last five, oldest first: a black box is a win, a striped one a draw, an empty one a loss.
@@ -173,8 +173,12 @@ function drawCards(c: Canvas, v: FlaView): void {
     drawType(c, "plex13s", bx + 12, by + 17, f.outcome, { align: "center", white: f.outcome === "W" });
     drawType(c, "plex11m", bx + 12, by + 40, printable(f.opponent).slice(0, 3), { align: "center" });
   });
-  label(c, x[1], 446, "UNBEATEN");
-  drawType(c, "plex12s", x[1] + w - 4, 446, String(v.unbeaten), { align: "right" });
+  if (v.unbeaten === null) {
+    label(c, x[1], 446, "UNAVAILABLE");
+  } else {
+    label(c, x[1], 446, "UNBEATEN");
+    drawType(c, "plex12s", x[1] + w - 4, 446, String(v.unbeaten), { align: "right" });
+  }
   hline(c, x[1], 452, w - 4);
 
   label(c, x[2], 362, v.next?.live ? "KICKED OFF" : "KICKOFF IN");

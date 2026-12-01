@@ -3088,6 +3088,28 @@ crests and zones `[4, 5, 11, 16]`. So **FotMob does answer a request from Cloudf
 which was the one thing a local run could not show. Still not seen: a match day, the off-season,
 and the page on the panel.
 
+### Follow-up (2026-12-01): the season has to be named, and an empty list is not history
+
+Checked the public feeds that morning. `.../all/teams/819/schedule` with no season answered
+HTTP 200 and `events: []`, while `season.year` on that same body was 2026. The same address
+with `?season=2026` answered 64 completed matches, the last a 2-2 at Coritiba on 29 November,
+form W W W D D. `?fixture=true` (no season) still listed the next match, Chapecoense. The loader
+treated the empty 200 as a real schedule and wrote it over the saved results, so the panel's
+last result, last five and unbeaten run went blank. `UNBEATEN 0` there was "no matches", not a
+loss. This supersedes only the unscoped results URL in the list above. The fixture URL is
+unchanged.
+
+The season is read from the Serie A standings calendar (`season` and `seasons`: year, start,
+end), not hardcoded. The window that contains now is the one requested. In the gap after one
+window ends and before the next starts, the season already underway is kept, so 31 December
+does not flip early. Saved results are kept whenever the chosen season answers with no
+completed match. Only when nothing is saved is the previous year on the calendar read, so a
+January with no matches yet still shows the run just finished. Once the new season has a
+completed match, that match is the history. With no completed match anywhere, the two cards
+say `UNAVAILABLE` instead of `NONE YET` and `UNBEATEN 0`. A real latest loss still reads
+`UNBEATEN 0`. The KV key stays `flamengo:v3:state`; the document shape did not change, and
+the next refresh fills a wiped entry.
+
 ## 71. The Series: A Graphic Novel Made Ahead of Time, Shown From R2 (v3.21.0, 2026-10-14)
 
 ### What it is

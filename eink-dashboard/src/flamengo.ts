@@ -10,6 +10,9 @@
  *
  * ESPN's table does not say which places qualify for what, so the zone lines
  * come from FotMob's table legend, the one feed here that is not ESPN's.
+ * The results request names the season taken from that table's calendar.
+ * Without `?season=` the schedule answers 200 with no matches, and an empty
+ * list must not wipe a saved run of results.
  *
  * Club crests are fetched at refresh time and kept in the same entry as RGB
  * (hud/crest.ts). They are never committed to the repository.
@@ -26,6 +29,7 @@ export const FLAMENGO_ID = "819";
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer";
 const RESULTS_URL = `${ESPN}/all/teams/${FLAMENGO_ID}/schedule`;
 const FIXTURES_URL = `${RESULTS_URL}?fixture=true`;
+const resultsUrl = (season: number) => `${RESULTS_URL}?season=${season}`;
 const TABLE_URL = "https://site.api.espn.com/apis/v2/sports/soccer/bra.1/standings";
 /** FotMob's Serie A table; only its legend (which places lead where) is used. */
 const ZONES_URL = "https://www.fotmob.com/api/data/tltable?leagueId=268";
@@ -184,6 +188,52 @@ export function parseZones(json: unknown, clubs: number): number[] | null {
   return ends.length ? ends : null;
 }
 
+/** One season on Serie A's calendar, as the standings feed dates it. */
+export interface FlaSeason { year: number; start: number; end: number }
+
+/**
+ * Seasons from the standings answer: the `seasons` list, plus the current
+ * `season` when that year is not already listed. Entries without a year and a
+ * real window are left out.
+ */
+export function parseSeasons(json: unknown): FlaSeason[] {
+  const root = obj(json);
+  const raw = [...list(root.seasons)];
+  if (root.season && typeof root.season === "object") raw.push(root.season);
+  const byYear = new Map<number, FlaSeason>();
+  for (const item of raw) {
+    const s = obj(item);
+    const year = Number(s.year);
+    const start = Date.parse(str(s.startDate));
+    const end = Date.parse(str(s.endDate));
+    if (!Number.isInteger(year) || year < 1900 || year > 2200) continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    if (!byYear.has(year)) byYear.set(year, { year, start, end });
+  }
+  return [...byYear.values()].sort((a, b) => a.year - b.year);
+}
+
+/**
+ * The season `now` falls in. In the gap after one window ends and before the
+ * next opens (the December–January break) this stays on the season that has
+ * already started, so the year does not flip early.
+ */
+export function seasonYearAt(seasons: readonly FlaSeason[], now: number): number | null {
+  if (seasons.length === 0) return null;
+  const ordered = [...seasons].sort((a, b) => a.start - b.start || a.year - b.year);
+  const open = ordered.filter((s) => now >= s.start && now < s.end);
+  if (open.length) return open[open.length - 1].year;
+  const started = ordered.filter((s) => s.start <= now);
+  if (started.length) return started[started.length - 1].year;
+  return ordered[0].year;
+}
+
+function earlierYear(seasons: readonly FlaSeason[], year: number): number | null {
+  let best: number | null = null;
+  for (const s of seasons) if (s.year < year && (best === null || s.year > best)) best = s.year;
+  return best;
+}
+
 // --- Loading ------------------------------------------------------------------
 
 export interface FlaSources {
@@ -217,22 +267,50 @@ const live: FlaSources = {
 };
 
 /**
- * Read everything afresh. A feed that fails keeps what `previous` had for it;
- * returns null only when there is nothing at all to show. Never throws.
+ * Read everything afresh. A feed that fails keeps what `previous` had for it.
+ * A results answer with no completed match is the same kind of failure: it
+ * keeps saved results. With nothing saved, the previous year on the calendar
+ * is tried, which carries the last run across a new year that has not started.
+ * Returns null only when there is nothing at all to show. Never throws.
  */
 export async function loadFlamengo(
   now: number, previous: FlaState | null, src: FlaSources = live,
 ): Promise<FlaState | null> {
   try {
-    const [resultsJson, fixturesJson, tableJson, zonesJson] = await Promise.all([
-      src.json(RESULTS_URL), src.json(FIXTURES_URL), src.json(TABLE_URL), src.json(ZONES_URL),
+    const [fixturesJson, tableJson, zonesJson] = await Promise.all([
+      src.json(FIXTURES_URL), src.json(TABLE_URL), src.json(ZONES_URL),
     ]);
+    const seasons = parseSeasons(tableJson);
+    const year = seasonYearAt(seasons, now);
+    // The season has to be known before the results request. Fixtures stay on
+    // their own URL, with no season, which is the feed that lists what is next.
+    const resultsJson = year === null ? null : await src.json(resultsUrl(year));
     if (!resultsJson && !fixturesJson && !tableJson) return null;
 
-    // A match can sit in either list while it is being played, so pool them.
+    const saved = (previous?.results ?? []).filter((m) => m.done);
+    let doneMatches = resultsJson ? parseSchedule(resultsJson).filter((m) => m.done) : [];
+    if (doneMatches.length === 0) {
+      if (saved.length > 0) {
+        if (resultsJson) {
+          const window = seasons.find((s) => s.year === year);
+          const savedThisSeason = window ? saved.some((m) => m.at >= window.start && m.at < window.end) : true;
+          if (savedThisSeason) console.error(`Flamengo: season ${year} schedule had no completed matches; keeping saved results`);
+        }
+        doneMatches = saved;
+      } else if (resultsJson && year !== null) {
+        const prevYear = earlierYear(seasons, year);
+        const earlierJson = prevYear === null ? null : await src.json(resultsUrl(prevYear));
+        const older = earlierJson ? parseSchedule(earlierJson).filter((m) => m.done) : [];
+        if (older.length) doneMatches = older;
+      }
+    }
+
+    // Completed matches come from the season schedule. Upcoming matches come
+    // from the fixture feed, so an empty or previous-season schedule cannot
+    // change what is next. A match that has just finished is the done copy.
     const byId = new Map<string, FlaMatch>();
     const pooled = [
-      ...(resultsJson ? parseSchedule(resultsJson) : previous?.results ?? []),
+      ...doneMatches,
       ...(fixturesJson ? parseSchedule(fixturesJson) : previous?.fixtures ?? []),
     ];
     for (const m of pooled) if (!byId.get(m.id)?.done) byId.set(m.id, m);
@@ -351,8 +429,8 @@ export interface FlaView {
   last: { score: string; outcome: Outcome; opponent: string; where: "HOME" | "AWAY"; league: string; at: number } | null;
   /** Up to five, oldest first. */
   form: { outcome: Outcome; opponent: string }[];
-  /** Matches in a row without losing, counting back from the latest. */
-  unbeaten: number;
+  /** Matches in a row without losing, counting back from the latest. Null when no completed match is known. */
+  unbeaten: number | null;
   /** Whole days since the data was read, when that is a day or more. */
   staleDays: number;
 }
@@ -406,8 +484,11 @@ export function flamengoView(s: FlaState | null, now: number): FlaView {
     return { ...t, rank, ...(crest ? { crest } : {}) };
   };
 
-  let unbeaten = 0;
-  for (let i = results.length - 1; i >= 0 && outcomeOf(results[i]) !== "L"; i--) unbeaten++;
+  let unbeaten: number | null = null;
+  if (results.length) {
+    unbeaten = 0;
+    for (let i = results.length - 1; i >= 0 && outcomeOf(results[i]) !== "L"; i--) unbeaten++;
+  }
 
   return {
     pill: us ? `${ordinal(us.pos)}  /  ${us.pts} PTS` : "FLAMENGO",

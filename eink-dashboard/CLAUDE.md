@@ -351,7 +351,7 @@ eink-dashboard/
     holidays.ts           — Holiday weeks: the 7 days up to each holiday dress the skyline and add a mood to the moment; on the day the moment is the holiday's history (DECISIONS #91)
     birthday.ts           — Birthday data + detection
     tars.ts               — Desk panel TARS: cleans and merges the Macs' reports into KV `tars:v1:state`, builds the page's view (DECISIONS #69)
-    flamengo.ts           — Desk panel Flamengo board: ESPN's public feeds (table, results, fixtures, crests) + FotMob's legend for the zone lines, in KV `flamengo:v3:state`, refreshed by age; builds the page's view (DECISIONS #70)
+    flamengo.ts           — Desk panel Flamengo board: ESPN's public feeds (table, results for the Serie A calendar season, fixtures, crests) + FotMob's legend for the zone lines, in KV `flamengo:v3:state`, refreshed by age; an empty results list keeps saved matches; builds the page's view (DECISIONS #70)
     series/               — The series (DECISIONS #71): pure TS used by the offline import and the routes
       types.ts            — package, schedule and slot types; plannedChapters()
       clock.ts            — Chicago story clock → slot; resolveSlot() for unapproved chapters; scene time labels
