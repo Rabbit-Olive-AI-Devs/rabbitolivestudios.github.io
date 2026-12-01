@@ -65,8 +65,23 @@ function chicago(at: number): { date: string; time: string; day: string; dayMont
   };
 }
 
+/**
+ * White capitals on a black chip, in the empty gap of the table header.
+ * Sits on the same baseline as `[SERIE A]` and `PLAYED`, and only when first
+ * place has already clinched. The title and the played line are not moved.
+ */
+function drawChampion(c: Canvas): void {
+  const face: FaceKey = "plex12s";
+  const label = "CHAMPION";
+  const boxW = measureType(face, label) + 16;
+  const boxX = 16 + measureType("plex15m", "[SERIE A]") + 12;
+  fillRect(c, boxX, 46, boxW, 19);
+  drawType(c, face, boxX + 8, 60, label, { white: true });
+}
+
 function drawTable(c: Canvas, v: FlaView): void {
   drawType(c, "plex15m", 16, 60, "[SERIE A]");
+  if (v.champion) drawChampion(c);
   if (v.played) {
     drawType(c, "plex11m", SPLIT - 12, 60, `PLAYED ${v.played.done} OF ${v.played.of}`, { align: "right", spacing: 1 });
   }

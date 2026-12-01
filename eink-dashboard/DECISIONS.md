@@ -3147,6 +3147,22 @@ card prints the day without a clock. A missing `location` leaves the ground line
 still asked first and wins whenever it has matches. `classificacao/` remains the table spare
 and the zone colours only.
 
+### Follow-up (2026-12-01, night): the unbeaten run was cut at twelve, and a clinched title is marked
+
+The entry kept the last 12 completed matches, and the unbeaten run walked only that slice, so a
+longer run showed 12. It now keeps 80, the same window as Globo's agenda and enough for a season
+across every competition. The run is still `outcomeOf`, which compares the 90-minute scores, so a
+0-0 decided on penalties stays a draw. The last-five card is still five matches. An empty list
+from both ESPN and Globo still keeps saved results. With nothing saved those cards still say
+`UNAVAILABLE`. A latest loss is still `UNBEATEN 0`.
+
+When first place has clinched, the table header draws `CHAMPION` in the gap between `[SERIE A]`
+and `PLAYED`. Clinched means second place is strictly short of first even after winning every
+game left: `second.pts + (totalRounds - second.p) * 3 < first.pts`, with
+`totalRounds = max(first.p, (table.length - 1) * 2)` (38 for 20 clubs). A tie on that maximum is
+not a clinch, because tie-breakers are not guessed. The mark is not tied to a club or a year.
+With no clinch the header is unchanged. The KV key stays `flamengo:v3:state`.
+
 ## 71. The Series: A Graphic Novel Made Ahead of Time, Shown From R2 (v3.21.0, 2026-10-14)
 
 ### What it is
