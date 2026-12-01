@@ -11,6 +11,7 @@ import { pngToBase64 } from "../png";
 import type { RGBImage } from "./art";
 import { cropToFill, isNearlyBlank } from "./art";
 import { cardKey, sceneKey, teaserKey } from "./keys";
+import { ASPECT_TOLERANCE, aspectDrift, assessRgb, focusExplicit } from "./matte";
 import type { PanelArt } from "./render";
 import { renderCard, renderScene, renderTeaser } from "./render";
 import type { Rect } from "./templates";
@@ -67,8 +68,22 @@ export async function buildChapter(
       }
       const img = art(pn.art);
       if (!img) { problems.push(`${S}: picture ${pn.art} could not be read`); ok = false; return; }
+      // Before the crop: a matte, letterbox, or inset frame would otherwise be
+      // scaled into the panel and aired as if it were the picture.
+      const gate = assessRgb(img);
+      if (gate.summary) {
+        problems.push(`${S}: picture ${pn.art} ${gate.summary}`);
+        ok = false; return;
+      }
       if (img.w < rect.w || img.h < rect.h) {
         problems.push(`${S}: picture ${pn.art} is ${img.w}x${img.h}, smaller than the ${rect.w}x${rect.h} panel`);
+        ok = false; return;
+      }
+      const drift = aspectDrift(img.w, img.h, rect.w, rect.h);
+      if (drift > ASPECT_TOLERANCE && !focusExplicit(pn.focus)) {
+        const artRatio = (img.w / img.h).toFixed(3);
+        const panelRatio = (rect.w / rect.h).toFixed(3);
+        problems.push(`${S}: picture ${pn.art} is ${img.w}x${img.h} (${artRatio}:1), ${Math.round(drift * 100)}% off the ${rect.w}x${rect.h} panel (${panelRatio}:1); set focus to crop on purpose`);
         ok = false; return;
       }
       const { image, map } = cropToFill(img, rect.w, rect.h, pn.focus);

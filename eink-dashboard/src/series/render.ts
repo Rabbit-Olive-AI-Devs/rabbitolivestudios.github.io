@@ -13,6 +13,7 @@ import { drawType, measureType } from "../hud/type";
 import { encodePNG1Bit, encodePNGRGB } from "../png";
 import type { RGBImage } from "./art";
 import { nextSceneLabel, sceneTimeLabel } from "./clock";
+import { assessRgb } from "./matte";
 import type { Layers } from "./letter";
 import { captionBox, newLayers, placeBalloon, textBlock, wrapText } from "./letter";
 import type { Rect } from "./templates";
@@ -129,7 +130,15 @@ export async function renderScene(
   const live = chrome(info, chapter, scene, false);
   const replay = chrome(info, chapter, scene, true);
   const lettering = letterScene(info, chapter, scene, art);
-  const problems = [...live.problems, ...lettering.problems].map((p) => `chapter ${chapter.number} scene ${scene.number}: ${p}`);
+  // The cropped panel (776×346 for wide, and the other templates' panels) is
+  // checked again: a focus point can still land the crop on a matte band.
+  const edgeProblems: string[] = [];
+  art.forEach((a, i) => {
+    const gate = assessRgb(a.image);
+    if (gate.flatSides.length) edgeProblems.push(`panel ${i + 1} has a flat letterbox/matte along ${gate.flatSides.join(", ")}`);
+    else if (gate.frame) edgeProblems.push(`panel ${i + 1} has a rectangular border inside the frame`);
+  });
+  const problems = [...edgeProblems, ...live.problems, ...lettering.problems].map((p) => `chapter ${chapter.number} scene ${scene.number}: ${p}`);
   if (problems.length) return { pages: {}, problems };
 
   const rgb = new Uint8Array(W * H * 3).fill(255);

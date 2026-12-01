@@ -4804,3 +4804,20 @@ The owner asked for the 21:05 Chicago family preflight to be mailed instead of p
 **Proof.** `GET /alert-test?family=1&key=TEST_AUTH_KEY` sends one email with that subject. It does not write `family:preflight:v1:<date>`, so a proof cannot suppress the real night. Auth is the same as the other `/alert-test` routes: a wrong or missing key is 404 when `TEST_AUTH_KEY` is set.
 
 **Limits.** Not deployed. No new address, no new secret, no cron change.
+
+## 108. Matted or off-ratio series art cannot build, export, or be approved (2026-12-01)
+
+A wide plate was being delivered already letterboxed: a flat `#0E151C` pad around a smaller picture, and in another case a streaky border with a hard inner rectangle. `cropToFill` then scaled that pad into the 776×346 panel, so the matte aired. A 3:2 file in a wide panel also lost about a third of its height with no one having asked for that crop.
+
+**Build.** Right after a scene picture is decoded, `assessRgb` in `src/series/matte.ts` refuses it when either of these is true:
+
+- A flat, low-variance band wider than 2% of that side's dimension, ending in a sharp step, whose colour is not the centre of the picture and does not repeat a few bands in (stripes). A file that is flat all the way across is still "nearly blank", not a matte.
+- A single strong edge on all four sides, each at least 3% in from that side and no deeper than 40%, and clearly stronger than every other edge in that band. A grid or a noisy field has many equal edges, so it is not a frame. A horizon is one edge, not four.
+
+The same check runs again on the cropped panel inside `renderScene` (776×346 for `wide`, and each other template's panel). A focus point can still land the crop on a pad; that fails the build before a page is encoded.
+
+**Aspect.** The source ratio must be within 8% of the panel ratio (`776/346` is 2.243:1 for `wide`), or the panel must carry an explicit `focus`. The centre is still the default when the ratio already matches. `docs/series/SEASON-FORMAT.md` §4 tells writers not to pad or matte the canvas for speech balloons.
+
+**Export and approve.** `export` writes `matteChecked: true`, `minContentFraction`, `pageDims`, `matteFlags` and `borderFlags` into `MANIFEST.json`. It does not write `READY` when a flag is set. `approve` decodes the pages it just read back from R2, runs the same panel check, and refuses the revision when `matteApprovalBlock` reports a flag. A dark full-bleed sky is not a flag: the stars and the gradient keep the edge variance up, and there is no inset rectangle.
+
+**Limits.** Not deployed. No cache-key bump: the Worker still only reads finished pages. No season picture is in this commit; the regression fixtures are synthetic.

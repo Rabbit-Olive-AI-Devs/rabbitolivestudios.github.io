@@ -35,6 +35,7 @@ function compile() {
     pkgv: load("src/series/package.js"), build: load("src/series/build.js"), art: load("src/series/art.js"),
     tpl: load("src/series/templates.js"), types: load("src/series/types.js"), dec: load("src/png-decode.js"),
     schedule: load("src/series/schedule.js"), page: load("src/hud/page.js"), proof: load("src/series/proof.js"),
+    matte: load("src/series/matte.js"),
     hud: { canvas: load("src/hud/canvas.js"), type: load("src/hud/type.js"), parts: load("src/hud/parts.js") },
     png: load("src/png.js"), mailbox: load("src/series/mailbox.js"),
   };
@@ -190,14 +191,17 @@ async function cmdUpload() {
   writeSchedule(plan.schedule);
   console.log(`uploaded ${keys.length} pages; chapters ${plan.upload.join(", ")} uploaded (new ones pending approval)`);
   // Jarvis reviews what R2 now holds, not this build folder; a failed export leaves the upload standing.
+  let matteRefused = false;
   for (const c of plan.upload) {
     try {
       const e = await exportChapter(m, meta.season.number, c, PROOFS);
       console.log(`proof export: season ${meta.season.number} chapter ${c} revision ${e.revision} in ${e.dir}`);
     } catch (err) {
       console.error(`proof export FAILED: season ${meta.season.number} chapter ${c}: ${err.message}`);
+      if (/matte\/border/.test(err.message)) matteRefused = true;
     }
   }
+  if (matteRefused) process.exit(1);
 }
 
 /** One R2 object as bytes, tried three times. */
@@ -244,6 +248,35 @@ async function readChapter(m, season, chapter) {
 const sha256File = (m, f) => m.proof.sha256Hex(new Uint8Array(fs.readFileSync(f)));
 
 /**
+ * Matte / border check of the picture inside each finished page (not the teaser,
+ * which is a text card). The same numbers are written into MANIFEST.json.
+ */
+async function pagesMatteFields(m, pages) {
+  const reports = [];
+  let width = 0, height = 0;
+  for (const p of pages) {
+    const name = path.basename(p.key, ".html");
+    const kind = name === "teaser" ? "teaser" : name.startsWith("r") ? "replay" : "scene";
+    if (kind === "teaser") continue;
+    const png = p.png ?? m.proof.pagePNG(Buffer.isBuffer(p.bytes) ? p.bytes.toString("utf8") : new TextDecoder().decode(p.bytes));
+    if (!png) throw new Error(`${p.key} carries no PNG to matte-check`);
+    const decoded = await m.dec.decodePNG(png);
+    if (!decoded.rgb) throw new Error(`${p.key} PNG is not RGB; matte check failed closed`);
+    width = decoded.width;
+    height = decoded.height;
+    const img = { w: decoded.width, h: decoded.height, rgb: decoded.rgb };
+    const gate = m.matte.assessRgb(m.matte.cropRgb(img, m.matte.seriesArtRect(img)));
+    reports.push({
+      page: name,
+      contentFraction: gate.contentFraction,
+      flat: gate.flatSides.length > 0,
+      frame: gate.frame !== null,
+    });
+  }
+  return m.matte.manifestFields(reports, { width, height });
+}
+
+/**
  * Copy one uploaded chapter's exact pages into the proof folder as an immutable revision:
  * html/ (the bytes in R2), png/ (the picture inside each, to look at), MANIFEST.json, and
  * READY written last, after every file has been read back and checked against the manifest.
@@ -257,7 +290,15 @@ async function exportChapter(m, season, chapter, root) {
   const chapterDir = path.join(root, `s${pad(season)}-c${pad(chapter)}`);
   const dir = path.join(chapterDir, `rev-${revision}`);
   const current = () => fs.writeFileSync(path.join(chapterDir, "CURRENT.txt"), `${revision}\n`);
-  if (fs.existsSync(path.join(dir, "READY"))) { current(); return { revision, dir, reused: true }; }
+  if (fs.existsSync(path.join(dir, "READY"))) {
+    const prior = JSON.parse(fs.readFileSync(path.join(dir, "MANIFEST.json"), "utf8"));
+    const block = m.matte.matteApprovalBlock(prior);
+    if (prior.matteChecked === true && !block) { current(); return { revision, dir, reused: true }; }
+    if (block) throw new Error(`export refused: revision ${revision} is already exported with matte/border flags (${block})`);
+    fs.rmSync(dir, { recursive: true, force: true });
+  } else if (fs.existsSync(dir)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 
   const staging = path.join(chapterDir, `.staging-${revision}-${process.pid}`);
   fs.rmSync(staging, { recursive: true, force: true });
@@ -277,11 +318,17 @@ async function exportChapter(m, season, chapter, root) {
       png: { path: `png/${name}.png`, bytes: png.length, sha256: await m.proof.sha256Hex(png), width: size.width, height: size.height },
     });
   }
+  const matteFields = await pagesMatteFields(m, pages.map((p) => ({ ...p, png: m.proof.pagePNG(p.bytes.toString("utf8")) })));
   const manifest = {
     season, chapter, revision, scheduleStatus: status, exportedAt: new Date().toISOString(),
     source: `R2 bucket ${BUCKET}, read back at export time: these are the bytes the panels are served`,
     revisionRule: "first 16 hex of SHA-256 over the sorted lines \"<r2Key> <html sha256>\\n\"",
     expected: { scenes: 25, replays: 25, teaser: 1, total: 51 }, count: files.length, files,
+    matteChecked: matteFields.matteChecked,
+    minContentFraction: matteFields.minContentFraction,
+    pageDims: matteFields.pageDims,
+    matteFlags: matteFields.matteFlags,
+    borderFlags: matteFields.borderFlags,
   };
   fs.writeFileSync(path.join(staging, "MANIFEST.json"), JSON.stringify(manifest, null, 2) + "\n");
   // Read every file back before READY: what we claim is what is on disk.
@@ -289,6 +336,10 @@ async function exportChapter(m, season, chapter, root) {
     if ((await sha256File(m, path.join(staging, part.path))) !== part.sha256) throw new Error(`${part.path} did not write correctly`);
   }
   fs.renameSync(staging, dir);
+  const flagged = matteFields.matteFlags.length + matteFields.borderFlags.length;
+  if (flagged) {
+    throw new Error(`export refused: matte/border on ${[...matteFields.matteFlags, ...matteFields.borderFlags].join(", ")}; MANIFEST.json records matteChecked, minContentFraction and pageDims, and READY was not written`);
+  }
   const manifestSha = await sha256File(m, path.join(dir, "MANIFEST.json"));
   fs.writeFileSync(path.join(dir, "READY"), `revision ${revision}\nfiles ${files.length * 2 + 1} (51 html, 51 png, MANIFEST.json)\nmanifest sha256 ${manifestSha}\nwritten ${new Date().toISOString()}\n`);
   current();
@@ -310,8 +361,12 @@ async function cmdApprove() {
   const e = s.seasons.find((x) => x.number === season);
   if (!e || !(e.pending.includes(chapter) || e.approved.includes(chapter))) { console.error("that chapter is not uploaded"); process.exit(1); }
   // The pages on air must be the ones reviewed: recompute the revision from R2 itself.
-  const now = (await readChapter(m, season, chapter)).revision;
-  if (now !== revision) { console.error(`the pages changed since revision ${revision}; R2 now holds revision ${now}. Review that export first`); process.exit(1); }
+  const read = await readChapter(m, season, chapter);
+  if (read.revision !== revision) { console.error(`the pages changed since revision ${revision}; R2 now holds revision ${read.revision}. Review that export first`); process.exit(1); }
+  // A matte or border that reached R2 (an older build, or a check that was skipped) cannot be approved.
+  const matteFields = await pagesMatteFields(m, read.pages);
+  const matteBlock = m.matte.matteApprovalBlock(matteFields);
+  if (matteBlock) { console.error(`season ${season} chapter ${chapter} revision ${revision}: ${matteBlock}`); process.exit(1); }
   // The showrunner's own seasons also need the independent PASS for this revision (#79).
   if (m.mailbox.needsIndependentReview(season)) {
     const pad = (n) => String(n).padStart(2, "0");
