@@ -119,7 +119,7 @@ A **third panel**, a second E1001 (mono), sits on the owner's home-office desk a
 | `/desk/aurebesh` | Desk E1001 | Aurebesh word of the day as a Worker-drawn 1-bit PNG inlined in one document (`?date=`, `?word=`, `?sheet`) (#66) |
 | `/desk/planet` | Desk E1001 | Planet of the day from NASA's Exoplanet Archive, drawn from its data; `?date=` (#68) |
 | `/desk/tars` | Desk E1001 | TARS: the owner's Macs and AI allowances. `GET ?key=` shows the page, `POST` with a bearer key takes a report from a Mac (#69) |
-| `/desk/flamengo` | Desk E1001 | Flamengo board: Serie A table, next match with crests, last result, form, countdown; ESPN's public feeds, zone lines from FotMob's table legend (#70). Results name the Serie A calendar season; an empty list does not clear saved matches |
+| `/desk/flamengo` | Desk E1001 | Flamengo board: Serie A table, next match with crests, last result, form, countdown; ESPN first, Globo Esporte when ESPN is empty, zone lines from Globo (FotMob's legend answers 401) (#70). An empty list from both does not clear saved matches |
 | `/desk/series` | Desk E1001 | The series: current scene from R2 `eink-series`, pre-built offline, full colour, converted by the panel (#71, #73) |
 | `/series` | Home E1001 | The series: the same page as `/desk/series` (#71, #73) |
 | `/color/series` | Office E1002 | The series: the same page again (#71, #73) |

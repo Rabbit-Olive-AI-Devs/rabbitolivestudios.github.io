@@ -3110,6 +3110,29 @@ say `UNAVAILABLE` instead of `NONE YET` and `UNBEATEN 0`. A real latest loss sti
 `UNBEATEN 0`. The KV key stays `flamengo:v3:state`; the document shape did not change, and
 the next refresh fills a wiped entry.
 
+### Follow-up (2026-12-01, later): Globo when ESPN is empty, and FotMob is done
+
+FotMob's table legend (`fotmob.com/api/data/tltable`) now answers HTTP 401 `x-mas-rejected`,
+so the zone lines moved to Globo Esporte. ESPN stays the first source, season and all, because
+`all/teams/819/schedule?season=` still carries Libertadores, Copa do Brasil and Carioca. Globo
+is the spare for whatever ESPN did not return.
+
+The edition we know is one record: id `d1a37fa4-e948-43a6-ba53-ab24ab3a45b1`, slug
+`fase-unica-campeonato-brasileiro-2026`. A later year that is not in that list uses the
+previous edition; a year older than every edition is not asked for. Every Globo URL keeps its
+trailing slash. Without it the host redirects to an internal name. A 404 or any other failure
+is "no Globo", and the page keeps what it already saved.
+
+`classificacao/` is read on each refresh. Its row colours (`faixas_classificacao`) are the zone
+lines. The same body is the table and the next round (`lista_jogos`) only when ESPN's table or
+fixtures are missing. Finished rounds (`rodada/{N}/jogos/`) are walked backward from
+`rodada.atual`, at most 14 of them, only when ESPN has no completed match. Flamengo is team
+`262` there and is stored as ESPN's `819`, so the highlighted row and the win/draw/loss still
+agree. Other clubs keep Globo's id; a missing crest falls back to the short code, as before.
+Kickoff times are Brazil local with no offset (`America/Sao_Paulo`, UTC−3) and are stored as
+the UTC instant. If both feeds have no completed match, saved results stay. If nothing was
+ever saved, the cards still say `UNAVAILABLE`.
+
 ## 71. The Series: A Graphic Novel Made Ahead of Time, Shown From R2 (v3.21.0, 2026-10-14)
 
 ### What it is
