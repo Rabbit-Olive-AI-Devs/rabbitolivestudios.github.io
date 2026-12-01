@@ -130,7 +130,7 @@ function drawMatch(c: Canvas, v: FlaView): void {
 
   const when = chicago(v.next.at);
   const room = c.w - left - 40;
-  plate(c, "plex15s", cx, 270, `${when.day} ${when.dayMonth}  ${when.time}`);
+  plate(c, "plex15s", cx, 270, v.next.untimed ? `${when.day} ${when.dayMonth}` : `${when.day} ${when.dayMonth}  ${when.time}`);
   if (v.next.venue) plate(c, "plex11m", cx, 290, fitWords("plex11m", v.next.venue, room, 1), 1);
   const stage = v.next.stage ? `  /  ${v.next.stage}` : "";
   plate(c, "plex11m", cx, 308, fitWords("plex11m", `${v.next.league}${stage}  /  ${v.next.where}`, room, 1), 1);
@@ -189,7 +189,7 @@ function drawCards(c: Canvas, v: FlaView): void {
     const room = right - x[2] - measureType("plex11m", "THEN", 1) - 10;
     drawType(c, "plex12s", right, 430, fitWords("plex12s", `${v.then.opponent}  ${v.then.where}`, room), { align: "right" });
     hline(c, x[2], 436, right - x[2]);
-    label(c, x[2], 454, `${when.day} ${when.dayMonth}  ${when.time}`);
+    label(c, x[2], 454, v.then.untimed ? `${when.day} ${when.dayMonth}` : `${when.day} ${when.dayMonth}  ${when.time}`);
   }
 }
 

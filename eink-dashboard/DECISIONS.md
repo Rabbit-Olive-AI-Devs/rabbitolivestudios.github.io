@@ -3133,6 +3133,20 @@ Kickoff times are Brazil local with no offset (`America/Sao_Paulo`, UTC−3) and
 the UTC instant. If both feeds have no completed match, saved results stay. If nothing was
 ever saved, the cards still say `UNAVAILABLE`.
 
+### Follow-up (2026-12-01, evening): the agenda replaces the round walk
+
+The round-by-round `rodada/{N}/jogos/` walk above is superseded. It was Serie A only and cost
+up to 14 requests. Results and fixtures now fall back to one POST,
+`https://geql.globo.com/graphql`, operation `byTeamQuery` with `{ teamId: 262, limit: 80 }`.
+The query text is sent in the body; there is no persisted-query hash. `teamAgenda.past` is
+every finished match (Brasileirão, Libertadores, Copa do Brasil, Carioca, Recopa, Supercopa,
+Intercontinental, friendlies). `teamAgenda.future` is what is coming, including next season's
+Carioca. `firstContestant` is home and `secondContestant` is away. A future match with no
+`startHour` is kept on that date, at noon Brazil time so the Chicago date stays right, and the
+card prints the day without a clock. A missing `location` leaves the ground line off. ESPN is
+still asked first and wins whenever it has matches. `classificacao/` remains the table spare
+and the zone colours only.
+
 ## 71. The Series: A Graphic Novel Made Ahead of Time, Shown From R2 (v3.21.0, 2026-10-14)
 
 ### What it is

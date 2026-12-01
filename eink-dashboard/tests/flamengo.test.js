@@ -97,7 +97,6 @@ const ZONES = [{ data: { legend: [
 function defaultGlobo() {
   const cor = (i) => (i <= 4 ? "#0000ff" : i === 5 ? "#00ffff" : i <= 11 ? "#008040" : i <= 16 ? "" : "#ff0000");
   return {
-    rodada: { atual: 38, ultima: 38 },
     faixas_classificacao: [
       { nome: "Libertadores", cor: "#0000ff" }, { nome: "Pré-Libertadores", cor: "#00ffff" },
       { nome: "Sul-Americana", cor: "#008040" }, { nome: "Rebaixados", cor: "#ff0000" },
@@ -122,16 +121,11 @@ function sources(over = {}) {
       if (/fotmob/.test(url)) return "zones" in over ? over.zones : ZONES;
       if (/globoesporte/.test(url)) {
         if ("globo" in over && over.globo === null) return null;
-        const round = url.match(/rodada\/(\d+)\/jogos\/$/);
-        if (round) {
-          const n = Number(round[1]);
-          if (over.globoRounds && Object.prototype.hasOwnProperty.call(over.globoRounds, n)) return over.globoRounds[n];
-          return [];
-        }
         if ("globo" in over) return over.globo;
         if ("zones" in over && over.zones === null) return { classificacao: [], lista_jogos: [] };
         return defaultGlobo();
       }
+      if (/geql\.globo\.com/.test(url)) return "agenda" in over ? over.agenda : null;
       if (/fixture=true/.test(url)) return "fixtures" in over ? over.fixtures : FIXTURES;
       if (/schedule/.test(url)) {
         const season = new URL(url).searchParams.get("season");
@@ -238,7 +232,7 @@ test("a load gathers the table, results, fixtures, and crest and league place fo
   assert.deepEqual(s.standing, { 8: "1st in Argentine Liga Profesional de Fútbol" }, "Flamengo's place comes from the table");
   assert.ok(!src.asked.some((u) => /teams\/819$/.test(u)));
   assert.ok(!src.asked.includes("crest:9967"), "the match after next needs no crest yet");
-  assert.ok(!src.asked.some((u) => /fotmob|rodada/.test(u)), "ESPN results do not walk Globo rounds, and FotMob is gone");
+  assert.ok(!src.asked.some((u) => /fotmob|rodada|geql/.test(u)), "a full ESPN answer does not call Globo's agenda or FotMob");
   assert.ok(src.asked.some((u) => u.endsWith("/classificacao/")));
 });
 
@@ -487,69 +481,103 @@ test("Globo zone colours close where the faixa changes, and a future year does n
   assert.equal(fla.globoEditionFor(2027).year, 2026, "an unlisted new year stays on the edition we know");
   assert.equal(fla.globoEditionFor(2020), null);
   assert.ok(fla.globoClassificacaoUrl(fla.globoEditionFor(2026)).endsWith("/classificacao/"));
-  assert.ok(fla.globoRoundUrl(fla.globoEditionFor(2026), 37).endsWith("/rodada/37/jogos/"));
   assert.ok(!fla.globoClassificacaoUrl(fla.globoEditionFor(2027)).includes("2027"));
+  const body = JSON.parse(fla.globoAgendaBody());
+  assert.equal(body.operationName, "byTeamQuery");
+  assert.deepEqual(body.variables, { teamId: 262, limit: 80 });
+  assert.match(body.query, /moment: PAST/);
+  assert.match(body.query, /moment: FUTURE/);
+  assert.doesNotMatch(body.query, /persistedQuery/);
 });
 
-test("Globo supplies the table, the next match, the form and the unbeaten run when ESPN's schedule is empty", async () => {
-  const side = (id, sigla, name) => ({ id, sigla, name });
-  const game = (id, local, home, away, score) => ({
-    id, data_realizacao: local,
-    equipes: {
-      mandante: { id: home.id, nome_popular: home.name, sigla: home.sigla },
-      visitante: { id: away.id, nome_popular: away.name, sigla: away.sigla },
-    },
-    placar_oficial_mandante: score ? score[0] : null,
-    placar_oficial_visitante: score ? score[1] : null,
-    sede: { nome_popular: "Couto Pereira" },
-  });
-  const flaSide = side(262, "FLA", "Flamengo");
-  const north = side(401, "NOR", "Northside");
-  const south = side(402, "SOU", "Southside");
-  const coroa = side(403, "COR", "Coroa");
-  const rounds = {
-    35: [game(900, "2026-10-20T16:00", flaSide, coroa, [0, 1]), game(901, "2026-10-20T16:00", north, south, [3, 0])],
-    36: [game(902, "2026-10-27T16:00", north, flaSide, [0, 1])],
-    37: [game(903, "2026-11-03T16:00", flaSide, south, [2, 0])],
-    38: [game(904, "2026-11-10T16:00", flaSide, north, [3, 1])],
-    39: [game(905, "2026-11-17T16:00", south, flaSide, [1, 1])],
-    40: [game(906, "2026-11-29T16:00", coroa, flaSide, [2, 2])],
-  };
-  const upcoming = game(907, "2026-12-02T21:30", flaSide, side(404, "CHA", "Chapecoense"), null);
-  const globo = {
-    rodada: { atual: 40, ultima: 40 },
-    classificacao: [
-      { ordem: 1, equipe_id: 262, nome_popular: "Flamengo", sigla: "FLA", jogos: 37, vitorias: 24, empates: 9, derrotas: 4, pontos: 81, saldo_gols: 43, faixa_classificacao_cor: "#0000ff" },
-      { ordem: 2, equipe_id: 401, nome_popular: "Northside", sigla: "NOR", jogos: 37, vitorias: 20, empates: 8, derrotas: 9, pontos: 68, saldo_gols: 10, faixa_classificacao_cor: "#0000ff" },
-      { ordem: 3, equipe_id: 404, nome_popular: "Chapecoense", sigla: "CHA", jogos: 37, vitorias: 5, empates: 5, derrotas: 27, pontos: 20, saldo_gols: -30, faixa_classificacao_cor: "#ff0000" },
+function agendaMatch(id, date, hour, home, away, score, champ, phase, venue) {
+  return { match: {
+    id, startDate: date, startHour: hour, result: score ? (score[0] === score[1] ? "DRAW" : "FIRST_TEAM") : null,
+    scoreboard: score ? { home: score[0], away: score[1], penalty: null } : null,
+    firstContestant: { id: home.id, popularName: home.name },
+    secondContestant: { id: away.id, popularName: away.name },
+    phase: { name: phase, championshipEdition: { championship: { name: champ } } },
+    location: venue ? { popularName: venue } : null,
+  } };
+}
+
+test("the Globo agenda covers every competition, including a fixture with no time or ground", () => {
+  const flaSide = { id: 262, name: "Flamengo" };
+  const coroa = { id: 403, name: "Coroa" };
+  const north = { id: 401, name: "Northside" };
+  const south = { id: 402, name: "Southside" };
+  const agenda = { data: { teamAgenda: {
+    past: [
+      agendaMatch(900, "2026-10-20", "16:00:00", flaSide, coroa, [0, 1], "Campeonato Brasileiro", "Fase única", "Maracanã"),
+      agendaMatch(901, "2026-10-27", "19:00:00", north, flaSide, [0, 1], "Taça Conmebol Libertadores", "Final", "Casa Norte"),
+      agendaMatch(902, "2026-11-03", "16:00:00", flaSide, south, [2, 0], "Copa do Brasil", "Semifinal", "Maracanã"),
+      agendaMatch(903, "2026-11-10", "16:00:00", flaSide, north, [3, 1], "Campeonato Brasileiro", "Fase única", "Maracanã"),
+      agendaMatch(904, "2026-11-17", "16:00:00", south, flaSide, [1, 1], "Campeonato Brasileiro", "Fase única", "Casa Sul"),
+      agendaMatch(905, "2026-11-29", "16:00:00", coroa, flaSide, [2, 2], "Campeonato Brasileiro", "Fase única", "Couto Pereira"),
     ],
-    lista_jogos: [upcoming],
+    future: [
+      agendaMatch(906, "2026-12-02", "21:30:00", flaSide, { id: 404, name: "Chapecoense" }, null, "Campeonato Brasileiro", "Fase única", "Maracanã"),
+      agendaMatch(907, "2027-01-13", null, flaSide, { id: 405, name: "Boavista" }, null, "Campeonato Carioca", "Taça Guanabara", null),
+    ],
+  } } };
+  const parsed = fla.parseGloboAgenda(agenda);
+  assert.equal(parsed.past[0].home.id, "819");
+  assert.equal(parsed.past[1].stage, "Final");
+  assert.equal(parsed.past[1].league, "Taça Conmebol Libertadores");
+  assert.equal(fla.leagueName(parsed.past[1].league), "COPA LIBERTADORES");
+  assert.equal(parsed.past[2].stage, "Semifinal");
+  assert.equal(fla.leagueName(parsed.past[2].league), "COPA DO BRASIL");
+  assert.equal(parsed.past[5].stage, undefined, "a league phase is not printed as a round");
+  assert.equal(parsed.past[5].at, Date.parse("2026-11-29T19:00:00Z"));
+  assert.equal(parsed.future[0].at, Date.parse("2026-12-03T00:30:00Z"));
+  assert.equal(parsed.future[0].venue, "Maracanã");
+  assert.equal(parsed.future[1].untimed, true);
+  assert.equal(parsed.future[1].venue, undefined);
+  assert.equal(parsed.future[1].stage, "Taça Guanabara");
+  assert.equal(fla.leagueName(parsed.future[1].league), "CARIOCA");
+  assert.equal(parsed.future[1].at, fla.globoInstant("2027-01-13T12:00:00"));
+  const dec = Date.parse("2026-12-01T13:50:00Z");
+  const view = fla.flamengoView({
+    fetchedAt: dec, table: [], zones: [], results: parsed.past, fixtures: parsed.future, standing: {}, crests: {},
+  }, dec);
+  assert.deepEqual(view.form.map((f) => f.outcome), ["W", "W", "W", "D", "D"]);
+  assert.equal(view.unbeaten, 5);
+  assert.deepEqual([view.last.score, view.last.outcome, view.last.opponent, view.last.where, view.last.league], ["2-2", "D", "Coroa", "AWAY", "SERIE A"]);
+  assert.equal(view.next.away.name, "Chapecoense");
+  assert.equal(view.next.untimed, undefined);
+  assert.equal(view.then.untimed, true);
+  assert.equal(view.then.opponent, "Boavista");
+});
+
+test("Globo's agenda fills results and fixtures when ESPN's schedule is empty, and the table stays Globo's", async () => {
+  const flaSide = { id: 262, name: "Flamengo" };
+  const coroa = { id: 403, name: "Coroa" };
+  const agenda = { data: { teamAgenda: {
+    past: [agendaMatch(905, "2026-11-29", "16:00:00", coroa, flaSide, [2, 2], "Campeonato Brasileiro", "Fase única", "Couto Pereira")],
+    future: [agendaMatch(906, "2026-12-02", "21:30:00", flaSide, { id: 404, name: "Chapecoense" }, null, "Campeonato Brasileiro", "Fase única", "Maracanã")],
+  } } };
+  const globo = {
+    classificacao: [
+      { ordem: 1, equipe_id: 262, nome_popular: "Flamengo", jogos: 37, vitorias: 24, empates: 9, derrotas: 4, pontos: 81, saldo_gols: 43, faixa_classificacao_cor: "#0000ff" },
+      { ordem: 2, equipe_id: 404, nome_popular: "Chapecoense", jogos: 37, vitorias: 5, empates: 5, derrotas: 27, pontos: 20, saldo_gols: -30, faixa_classificacao_cor: "#ff0000" },
+    ],
   };
   const dec = Date.parse("2026-12-01T13:50:00Z");
   const src = sources({
     table: null, fixtures: null, results: { events: [] },
     bySeason: { 2026: { events: [] }, 2025: { events: [] } },
-    globo, globoRounds: rounds,
+    globo, agenda,
   });
   const s = await fla.loadFlamengo(dec, null, src);
-  assert.equal(s.table[0].id, "819", "Flamengo keeps the id the page highlights");
-  assert.deepEqual([s.table[0].name, s.table[0].pts, s.table[0].gd], ["Flamengo", 81, "+43"]);
-  assert.deepEqual(s.zones, [2]);
-  assert.deepEqual(s.fixtures.map((m) => m.id), ["907"]);
-  assert.equal(s.fixtures[0].at, Date.parse("2026-12-03T00:30:00Z"));
-  assert.deepEqual(s.results.map((m) => m.id), ["900", "902", "903", "904", "905", "906"]);
-  const v = fla.flamengoView(s, dec);
-  assert.equal(v.pill, "1ST  /  81 PTS");
-  assert.equal(v.next.away.name, "Chapecoense");
-  assert.equal(v.next.home.id, "819");
-  assert.deepEqual(v.form, [
-    { outcome: "W", opponent: "NOR" }, { outcome: "W", opponent: "SOU" }, { outcome: "W", opponent: "NOR" },
-    { outcome: "D", opponent: "SOU" }, { outcome: "D", opponent: "COR" },
-  ]);
-  assert.equal(v.unbeaten, 5);
-  assert.deepEqual([v.last.score, v.last.outcome, v.last.opponent, v.last.where], ["2-2", "D", "Coroa", "AWAY"]);
-  assert.ok(src.asked.some((u) => /rodada\/40\/jogos\/$/.test(u)));
-  assert.ok(!src.asked.some((u) => /season=2025/.test(u)), "Globo's matches stand in before an older ESPN season");
+  assert.equal(s.table[0].id, "819");
+  assert.equal(s.table[0].pts, 81);
+  assert.deepEqual(s.zones, [1]);
+  assert.equal(s.results[0].id, "905");
+  assert.equal(s.fixtures[0].away.name, "Chapecoense");
+  assert.equal(fla.flamengoView(s, dec).last.league, "SERIE A");
+  assert.ok(src.asked.some((u) => /geql\.globo\.com/.test(u)));
+  assert.ok(!src.asked.some((u) => /rodada\//.test(u)));
+  assert.ok(!src.asked.some((u) => /season=2025/.test(u)));
 });
 
 test("when ESPN and Globo both come back empty, saved results stay and a cold page stays unavailable", async () => {
