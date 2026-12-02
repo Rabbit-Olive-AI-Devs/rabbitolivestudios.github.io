@@ -1,5 +1,7 @@
 # Daily-art upload failures — 2026-11-08
 
+> **2026-12-02.** The sentence below that withholds retries from unknown failures is superseded for classification and per-picture delivery by [the R2 503 repair](2026-12-02-art-upload-503.md) (DECISIONS #108). Authentication, permission, quota and byte-mismatch failures still stop automatic replay. This note remains the record of the 2026-11-08 false-completion repair.
+
 ## Fault and consequence
 
 An individual image failed with `TypeError: fetch failed` on both attempts. The mailbox uploader nevertheless returned success and archived the whole delivery note as handled. Successful kinds were archived correctly, but the remaining approved image was left pending without the note needed for a normal retry. The retained CLI stack did not expose a lower-level DNS, socket or TLS cause; do not infer one or weaken transport checks.

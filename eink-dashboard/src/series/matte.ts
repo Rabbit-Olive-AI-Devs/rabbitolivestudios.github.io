@@ -1,5 +1,5 @@
 /**
- * Hard gate for Long Drift art (DECISIONS #108). A picture that is padded with a
+ * Hard gate for Long Drift art (DECISIONS #109). A picture that is padded with a
  * flat matte, a letterbox, or a streaky rectangular border must never be cropped
  * into a panel, and a file whose shape is not the panel's must not be cropped
  * by guessing the centre. Full-bleed night and space scenes stay legal: a dark

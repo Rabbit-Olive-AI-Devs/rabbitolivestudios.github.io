@@ -4805,7 +4805,20 @@ The owner asked for the 21:05 Chicago family preflight to be mailed instead of p
 
 **Limits.** Not deployed. No new address, no new secret, no cron change.
 
-## 108. Matted or off-ratio series art cannot build, export, or be approved (2026-12-01)
+## 108. A Cloudflare R2 503 must not end a daily-art delivery (2026-12-02)
+
+**Failure.** On 1 December 2026 the mailbox watcher failed an R2 put with wrangler's `- 503: Service Unavailable`, `"code":10043` and `Failed to fetch`. `wranglerFailure()` only treated `HTTP 5xx` and `fetch failed` as transient, so this text became `"unknown"`. `artDelivery()` treated unknown as a permanent block, `break`ed out of the picture loop, skipped the remaining picture, archived the note at max attempts and wrote a receipt that called it an access failure. `mailbox.log` stored the label and not wrangler's error line.
+
+**Decision.** This supersedes only the unknown-is-terminal and single-retry clauses of #103. The false-completion ban, the stored-copy compare, and the refusal to retry authentication, permission or quota denials stay.
+
+- Classify `- 5xx:`, `Service Unavailable`, `Bad Gateway`, `Gateway Timeout`, code 10043, `Failed to fetch`, `fetch failed`, `ETIMEDOUT` and `ECONNRESET` as transient. Access denials still win when both patterns match.
+- Retry a transient wrangler result three times, waiting 10s, then 30s, then 90s. `WRANGLER_RETRY_DELAYS_MS` overrides those waits so tests do not sleep. The 30-minute mailbox backstop and its three attempts are unchanged.
+- An unknown failure stays pending for that backstop. It is not an inline retry and it is not a permanent block. Only an access denial, a stored-copy mismatch, or an invalid or oversized local file archives the note with no further automatic retry. An access denial still stops later pictures and the rest of that mailbox pass. Any other picture failure continues, and the note is complete only when every picture from that pass has succeeded. Pictures already accepted stay in `art/done` and are not put again.
+- `mailbox.log` and the give-up receipt include a redacted copy of wrangler's `[ERROR]` line. Account ids, bearer tokens and secret assignments are stripped before either is written.
+
+**Limits.** No Worker deploy, version bump, cache-key change, new credential, scheduler or panel change. The Mac mailbox process picks this up the next time it runs. Synthetic fixtures only; no live R2 call and no claim about a later panel refresh.
+
+## 109. Matted or off-ratio series art cannot build, export, or be approved (2026-12-01)
 
 A wide plate was being delivered already letterboxed: a flat `#0E151C` pad around a smaller picture, and in another case a streaky border with a hard inner rectangle. `cropToFill` then scaled that pad into the 776×346 panel, so the matte aired. A 3:2 file in a wide panel also lost about a third of its height with no one having asked for that crop.
 
