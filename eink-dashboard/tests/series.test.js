@@ -381,8 +381,17 @@ const build = fromBuild("src/series/build.js");
 
 const artSource = (w = 1200, h = 800) => (name) => (name.endsWith(".png") ? panelArt(w, h) : null);
 
+/** 1200×800 is 3:2, not the panel. An explicit centre focus keeps the old crop and satisfies the aspect gate. */
+function allowCrop(p, w = 1200, h = 800) {
+  const focus = [w / 2, h / 2];
+  for (const ch of p.chapters) for (const sc of ch.scenes) for (const pn of sc.panels) {
+    if (pn.art !== "hold" && !pn.focus) pn.focus = focus;
+  }
+  return p;
+}
+
 test("a chapter builds 51 finished pages: live and replay for each scene, and the teaser", async () => {
-  const p = pkgv.samplePackage();
+  const p = allowCrop(pkgv.samplePackage());
   const { files, problems } = await build.buildChapter(p, 1, artSource());
   assert.deepEqual(problems, []);
   assert.equal(files.size, 25 * 2 + 1);
@@ -394,7 +403,7 @@ test("a chapter builds 51 finished pages: live and replay for each scene, and th
 });
 
 test("hold reuses the previous scene's picture", async () => {
-  const p = pkgv.samplePackage();
+  const p = allowCrop(pkgv.samplePackage());
   p.chapters[0].scenes[2].panels[0].art = "hold";
   const seen = [];
   const { problems } = await build.buildChapter(p, 1, (n) => { seen.push(n); return panelArt(1200, 800); });
@@ -410,15 +419,15 @@ test("a picture smaller than its panel is refused", async () => {
 });
 
 test("an anchor cropped out of the panel is refused", async () => {
-  const p = pkgv.samplePackage();
-  // 3:2 picture in a wide panel loses top and bottom; y=5 is cut away
+  const p = allowCrop(pkgv.samplePackage(), 1920, 1280);
+  // 3:2 picture in a wide panel loses top and bottom; y=5 is cut away. Focus makes the crop intentional.
   p.chapters[0].scenes[1].panels[0].balloons[0].anchor = [600, 5];
   const { problems } = await build.buildChapter(p, 1, artSource(1920, 1280));
   assert.ok(problems.some((x) => /chapter 1 scene 2: balloon 1 anchor \[600, 5\] is cropped out of the panel/.test(x)));
 });
 
 test("a nearly blank picture is refused", async () => {
-  const p = pkgv.samplePackage();
+  const p = allowCrop(pkgv.samplePackage());
   const { problems } = await build.buildChapter(p, 1, () => solid(1200, 800, [250, 250, 250]));
   assert.ok(problems.some((x) => /picture c01-s02.png is nearly blank/.test(x)));
 });
@@ -494,10 +503,11 @@ test("no schedule at all is not an alert before anything was ever imported", () 
 test("end to end: PNG pictures decode, build and give valid pages", async () => {
   const { encodePNGIndexed } = fromBuild("src/png.js");
   const { SPECTRA6_PALETTE } = fromBuild("src/spectra6.js");
-  const idx = new Uint8Array(1200 * 800).map((_, i) => ((i % 1200) >> 5) % 6);
+  const idx = new Uint8Array(1200 * 800);
+  for (let y = 0; y < 800; y++) for (let x = 0; x < 1200; x++) idx[y * 1200 + x] = ((x >> 4) + (y >> 4)) % 6;
   const d = await decodePNG(await encodePNGIndexed(idx, 1200, 800, SPECTRA6_PALETTE));
   const pic = { w: d.width, h: d.height, rgb: art.flattenAlpha(d.rgb, d.alpha) };
-  const { files, problems } = await build.buildChapter(pkgv.samplePackage(), 1, () => pic);
+  const { files, problems } = await build.buildChapter(allowCrop(pkgv.samplePackage()), 1, () => pic);
   assert.deepEqual(problems, []);
   const html = new TextDecoder().decode(files.get("series/s00/c01/s02.html"));
   const b64 = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)[1];
@@ -533,7 +543,7 @@ test("review: a schedule season with the wrong shape gives the text page, not a 
 });
 
 test("review: a held panel's anchor outside the panel is refused", async () => {
-  const p = pkgv.samplePackage();
+  const p = allowCrop(pkgv.samplePackage());
   p.chapters[0].scenes[2].panels[0].art = "hold";
   p.chapters[0].scenes[2].panels[0].balloons[0].anchor = [900, 100]; // panel is 776 wide
   const { problems } = await build.buildChapter(p, 1, artSource());

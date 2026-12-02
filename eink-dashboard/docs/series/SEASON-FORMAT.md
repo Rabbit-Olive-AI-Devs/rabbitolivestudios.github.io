@@ -82,7 +82,7 @@ Think of a chapter as one episode: a mission with a setup on Monday, trouble mid
 | `narration` | The text under the picture (or in the text column for `panel-text`) |
 | `panels` | One entry per panel of the template, left to right |
 | `panels[].art` | A file in `art/`, or `"hold"` to keep the picture from the same panel of the previous scene (only when the previous scene used the same template) |
-| `panels[].focus` | Optional `[x, y]` in the art file's own pixels: the point to keep when the picture is cropped to the panel's shape. Default: the centre |
+| `panels[].focus` | Optional `[x, y]` in the art file's own pixels: the point to keep when the picture is cropped to the panel's shape. Default: the centre. **Required** when the file's aspect ratio is more than about 8% off that panel; without it the import refuses the picture |
 | `panels[].caption` | `strip` only: a short line at the top of that panel |
 | `panels[].balloons` | Up to two. `speaker` in capitals, `text` the line, `anchor` the `[x, y]` point **in the art file's own pixels** where the speaker's head is. Use `"anchor": null` for a voice from off the picture (radio, comlink): it is lettered as a square box with the speaker's name |
 | In a `hold` scene | The picture is the previous scene's, already cropped: give that scene's balloon `anchor` points **in panel pixels** (0,0 = the panel's top-left), not in the original file's |
@@ -119,7 +119,8 @@ The import measures every line with the real panel font, so these are guides, no
 ## 4. Art
 
 - **One file per new picture**, PNG or JPEG, full colour, no transparency, named `cCC-sSS.png` (or `cCC-sSS-pN.png` for the Nth panel of `split` and `strip`).
-- **Size:** at least as large as the panel, any shape. It is shrunk and **cropped to fill** the panel around `focus` (or the centre). Plan the composition for the crop: a 3:2 picture loses about a third of its height in a `wide` panel. Give `anchor`, `clear` and `focus` in the art file's own pixels; the importer maps them through the crop, and refuses a scene whose anchor ends up cropped away.
+- **Full-bleed to the template ratio; never pad or matte the canvas for speech balloons.** No borders, mattes, or letterboxes. The picture goes to the edges of the file. A flat or low-variance band along any edge, or a rectangular frame set in from the edges, is refused. Do not add a coloured margin, a black bar, or a textured border so a balloon has somewhere to sit: balloons are lettered on top of the picture.
+- **Size and shape:** at least as large as the panel, and within about 8% of that panel's aspect ratio (a `wide` panel is 776×346, 2.243:1). It is shrunk and **cropped to fill** the panel around `focus` (or the centre, when the ratio already matches). A 3:2 file in a `wide` panel is refused until `focus` is set, so it cannot silently lose about a third of the artwork. Give `anchor`, `clear` and `focus` in the art file's own pixels; the importer maps them through the crop, and refuses a scene whose anchor ends up cropped away.
 - **At least one new picture every weekday** (among each day's five scenes); the others may `hold`.
 - **No words in the picture:** no lettering, signs, labels, logos or speech balloons. We add every word.
 - **Full colour, any technique.** Every panel receives the picture untouched and converts it itself (DECISIONS #73); the six-ink limit is lifted. What still matters is **readability**: shrink the picture to thumbnail size and check you can tell who, where and what in two seconds. Keep one dark value around faces; very low-contrast pictures fade on e-ink.
@@ -141,6 +142,7 @@ Deliver each part as a zip named `season-NN-chapter-NN.zip` (or `season-NN.zip`)
 
 - Chapters out of order or more than the season allows, a wrong number of scenes, a premiere that is not a Monday, a missing field, an unknown template, scene 1 not a Splash.
 - A missing art file, a picture smaller than its panel, a weekday with no new picture, a nearly blank picture, `hold` after a different template.
+- A border, matte, or letterbox (a flat band along any edge, or a rectangular frame inset from the edges), or an aspect ratio more than about 8% off the panel with no explicit `focus`.
 - Any balloon, box or strip whose words do not fit: a line that needs more than four lines in a balloon, no free spot for the balloon clear of the characters and `clear` boxes, or any letter pixel closer than 4px to its balloon's edge. Text is never shrunk or cut to fit; shorten the line or split it across two balloons or scenes.
 - A character the font does not have, a name on the bible's banned list.
 
