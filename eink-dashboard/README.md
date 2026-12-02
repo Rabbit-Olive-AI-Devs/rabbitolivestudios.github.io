@@ -168,7 +168,7 @@ open fact.png fact1.png
 
 ## Image Pipelines
 
-> **Jarvis draws the daily pictures since 2026-10-17 (DECISIONS #89).** Every evening the Mac mini puts a brief in the series mailbox (`/art/brief`, as JSON). Jarvis draws the moment (or birthday portrait) and the skyline with GPT image generation and drops them back. The watcher puts them in R2, and the nightly warm crops and captions them like its own. Workers AI draws whatever Jarvis did not deliver, so a missed night never blanks a panel.
+> **Jarvis draws the daily pictures since 2026-10-17 (DECISIONS #89).** Every evening the Mac mini puts a brief in the series mailbox (`/art/brief`, as JSON). Jarvis draws the moment (or birthday portrait) and the skyline with GPT image generation and drops them back. The watcher puts them in R2, and the nightly warm crops and captions them like its own. Workers AI draws whatever Jarvis did not deliver, so a missed night never blanks a panel. A transient R2 fault while uploading (`- 5xx:`, code 10043, `Failed to fetch`) is retried with backoff and does not drop the other picture. An unclassified upload failure stays queued for the 30-minute mailbox backstop instead of being archived as an access failure (DECISIONS #108).
 
 The pipelines share the same LLM event selection (scene-only prompt), then each prepends its own art style and uses its own image model. Since DECISIONS #86 the colour moment, the skyline and the birthday portrait pick their styles from one shared library (`src/art-styles.ts`); `/fact.png` and `/fact1.png` keep their own lists.
 

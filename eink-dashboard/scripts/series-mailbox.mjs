@@ -311,20 +311,28 @@ function cmdRun() {
   fs.mkdirSync(path.join(INBOX, "done"), { recursive: true });
   for (const f of ready) {
     let ok = false;
-    try { ok = handle(f, m); } catch (err) { log(`${f}: ${err.stack ?? err}`); }
+    let detail = "";
+    try {
+      const result = handle(f, m);
+      if (result && typeof result === "object") {
+        detail = String(result.detail ?? "").replace(/\s+/g, " ").trim();
+        ok = result.state === "handled" ? true : result.state === "blocked" ? "blocked" : false;
+      } else ok = result;
+    } catch (err) { log(`${f}: ${err.stack ?? err}`); }
     const blocked = ok === "blocked";
     ok = ok === true;
     attempts[f] = blocked ? MAX_ATTEMPTS : (attempts[f] ?? 0) + 1;
-    if (!ok && attempts[f] < MAX_ATTEMPTS) { log(`${f}: not handled (attempt ${attempts[f]}), will retry`); continue; }
+    if (!ok && attempts[f] < MAX_ATTEMPTS) { log(`${f}: not handled (attempt ${attempts[f]}), will retry${detail ? `; ${detail}` : ""}`); continue; }
     if (!ok) {
+      const reason = detail ? ` Reason: ${detail}` : "";
       reply("could-not-handle", blocked
-        ? `FYI: ${f} was stopped by an access or verification failure. No automatic retry. The original files are retained; Jarvis must review the failed receipt.`
-        : `FYI: I could not handle ${f} after ${MAX_ATTEMPTS} tries. The original files are retained; Jarvis must recover the remaining delivery.`);
+        ? `FYI: ${f} was stopped by an access or verification failure.${reason} No automatic retry. The original files are retained; Jarvis must review the failed receipt.`
+        : `FYI: I could not handle ${f} after ${MAX_ATTEMPTS} tries.${reason} The original files are retained; Jarvis must recover the remaining delivery.`);
       note(`A message from Jarvis (${f}) needs a Jarvis session. See the failed receipt.`);
     }
     fs.renameSync(path.join(INBOX, f), path.join(INBOX, "done", f));
     delete attempts[f];
-    log(`${f}: ${ok ? "handled" : "gave up"}`);
+    log(`${f}: ${ok ? "handled" : "gave up"}${!ok && detail ? `; ${detail}` : ""}`);
     if (blocked) break; // Do not continue cloud operations after an access/verification refusal.
   }
   fs.writeFileSync(ATTEMPTS, JSON.stringify(attempts));
@@ -335,21 +343,62 @@ function cmdRun() {
 const ART_OUT = path.join(OUTBOX, "art");
 const ART_IN = path.join(INBOX, "art");
 /** Classify both streams without putting raw credential-bearing diagnostics in a receipt. */
+const ACCESS_FAILURE = /\b(?:401|403|429)\b|code:\s*(?:10000|9109)\b|authenticat|unauthori[sz]ed|forbidden|access denied|quota|rate limit|budget|consent|challenge/i;
+// Wrangler prints R2 faults as `- 503: Service Unavailable` / `Failed to fetch` / `"code":10043`,
+// which the older `HTTP 5xx` and `fetch failed` patterns did not match.
+const TRANSIENT_FAILURE = /Failed to fetch|fetch failed|Service Unavailable|Bad Gateway|Gateway Timeout|ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|UND_ERR|socket hang up|HTTP\s*5\d\d\b|- 5\d\d:|code["']?\s*:\s*10043/i;
+
 function wranglerFailure(result) {
-  const text = `${result.stdout ?? ""} ${result.stderr ?? ""}`;
-  if (/\b(?:401|403|429)\b|code:\s*(?:10000|9109)\b|authenticat|unauthori[sz]ed|forbidden|access denied|quota|rate limit|budget|consent|challenge/i.test(text)) return "access";
-  if (/fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket hang up|HTTP\s*5\d\d\b/i.test(text) || result.error?.code === "ETIMEDOUT") return "transient";
+  const text = `${result.stdout ?? ""} ${result.stderr ?? ""} ${result.error?.code ?? ""}`;
+  if (ACCESS_FAILURE.test(text)) return "access";
+  if (TRANSIENT_FAILURE.test(text)) return "transient";
   return "unknown";
 }
 
-/** Only recognised transport faults get one bounded retry; denials are never retried. */
+/** One redacted wrangler line. Account ids, bearer tokens and secret assignments never reach the log or a receipt. */
+function redactDiagnostic(text) {
+  let out = String(text)
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ");
+  out = out.replace(/\/accounts\/[A-Za-z0-9_-]{8,}/g, "/accounts/[redacted]");
+  out = out.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]");
+  out = out.replace(/\b((?:CLOUDFLARE_API_TOKEN|api[_-]?token|api[_-]?key|secret|password|authorization)\s*[=:]\s*)(?!Bearer\b)\S+/gi, "$1[redacted]");
+  out = out.replace(/\b[a-f0-9]{32,}\b/gi, "[redacted]");
+  return out.replace(/[ \t]+/g, " ").trim().slice(0, 360);
+}
+
+function wranglerErrorLine(result) {
+  const text = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const hit = lines.find((line) => /\[ERROR\]/.test(line)) ?? lines[0] ?? "";
+  return redactDiagnostic(hit);
+}
+
+/** Backoff before each transient retry. `WRANGLER_RETRY_DELAYS_MS=0,0,0` lets tests skip the sleep. */
+function wranglerRetryDelays() {
+  const raw = process.env.WRANGLER_RETRY_DELAYS_MS;
+  if (raw == null || raw.trim() === "") return [10_000, 30_000, 90_000];
+  return raw.split(",").map((part) => Number(part.trim())).filter((n) => Number.isFinite(n) && n >= 0);
+}
+
+function pause(ms) {
+  if (!(ms > 0)) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Transport faults get a few backoff retries. Access denials are returned on the first attempt. */
 function wrangler(args) {
   const run = () => spawnSync("npx", ["wrangler", ...args], { cwd: REPO, encoding: "utf8", env: process.env, timeout: 90_000, maxBuffer: 1024 * 1024 });
-  const first = run();
-  if (first.status === 0 || wranglerFailure(first) !== "transient") return first;
-  log(`wrangler ${args.slice(0, 3).join(" ")}: transient transport failure; retrying once`);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 1000);
-  return run();
+  const delays = wranglerRetryDelays();
+  let result = run();
+  for (let i = 0; i < delays.length; i++) {
+    if (result.status === 0 || wranglerFailure(result) !== "transient") return result;
+    const delay = delays[i];
+    log(`wrangler ${args.slice(0, 3).join(" ")}: transient transport failure; retrying in ${delay}ms (${i + 1}/${delays.length}); ${wranglerErrorLine(result)}`);
+    pause(delay);
+    result = run();
+  }
+  return result;
 }
 
 const ART_BUCKET = "eink-birthday-photos";
@@ -447,36 +496,56 @@ async function cmdArtBrief() {
   log(`art brief ${date}: written (${brief.pictures.map((p) => p.kind).join(", ")})`);
 }
 
-/** Jarvis's pictures for a date: checked, put in R2 for the nightly warm, receipt sent. */
+/** Jarvis's pictures for a date: checked, put in R2 for the nightly warm, receipt sent.
+ * Each picture is independent. Only an access denial stops the remaining pictures.
+ * Unknown and transient failures stay pending for the mailbox backstop; access denials,
+ * byte mismatches and invalid local files do not. */
 function artDelivery(file, date) {
   const today = chicagoDate(0), tomorrow = chicagoDate(1);
   if (date !== today && date !== tomorrow) {
     reply("art-delivery-date", `FYI: reply to ${file}\n\nART DELIVERY is for today (${today}) or tomorrow (${tomorrow}); ${date} is neither. Nothing was uploaded.`);
-    return true;
+    return { state: "handled" };
   }
   const found = fs.existsSync(ART_IN) ? fs.readdirSync(ART_IN).filter((f) => f.startsWith(`${date}-`)) : [];
   const lines = [];
-  let deliveryState = true;
+  const failures = [];
+  let pending = false;
+  let blocked = false;
+  let hardStop = false;
   fs.mkdirSync(path.join(ART_IN, "done"), { recursive: true });
   // When the brief left the event to Jarvis, his note carries what he drew: title / year / place.
   const text = fs.readFileSync(path.join(INBOX, file), "utf8");
   const field = (name) => text.match(new RegExp(`^\\s*${name}\\s*:\\s*(.+)$`, "im"))?.[1].replace(/[\u0000-\u001f]/g, "").trim();
   const chosen = { title: field("title"), year: Number(field("year")), place: field("place") };
+  const noteFailure = (name, reason, errorLine, what, evidence) => {
+    const shown = errorLine ? `${reason}: ${errorLine}` : reason;
+    const again = reason === "transient" || reason === "unknown" ? "; delivery remains pending" : "; no automatic retry";
+    lines.push(`- ${name}: ${what} (${shown}); original retained${again}`);
+    log(`art ${what} ${name}: ${reason} failure; ${errorLine || "no wrangler error line"}${evidence ? `; evidence retained at ${evidence}` : ""}`);
+    failures.push(`${name}: ${shown}`);
+    if (reason === "access" || reason === "mismatch") hardStop = true;
+    if (reason === "transient" || reason === "unknown") pending = true;
+    else blocked = true;
+  };
   for (const kind of ["moment", "birthday", "skyline", "family"]) {
     const f = found.find((x) => new RegExp(`^${date}-${kind}\\.(png|jpe?g|webp)$`, "i").test(x));
     if (!f) continue;
     const ext = f.split(".").pop().toLowerCase();
     const full = path.join(ART_IN, f);
     const buf = fs.readFileSync(full);
-    if (buf.length > ART_MAX_BYTES || !looksLikeImage(buf, ext)) { lines.push(`- ${f}: not uploaded (not a ${ext} image, or over 15 MB); original retained`); deliveryState = "blocked"; break; }
+    if (buf.length > ART_MAX_BYTES || !looksLikeImage(buf, ext)) {
+      lines.push(`- ${f}: not uploaded (not a ${ext} image, or over 15 MB); original retained`);
+      log(`art upload ${f}: blocked failure; local file is not a valid ${ext} image or is over 15 MB`);
+      failures.push(`${f}: invalid or oversized local file`);
+      blocked = true;
+      continue;
+    }
     const key = `${ART_BUCKET}/art/${date}/${kind}`;
     const r = wrangler(["r2", "object", "put", key, "--file", full, "--content-type", ART_TYPES[ext], "--remote"]);
     if (r.status !== 0) {
       const reason = wranglerFailure(r);
-      lines.push(`- ${f}: upload failed (${reason}); original retained${reason === "transient" ? "; delivery remains pending" : "; no automatic retry"}`);
-      log(`art upload ${f}: ${reason} failure`);
-      deliveryState = reason === "transient" ? false : "blocked";
-      if (deliveryState === "blocked") break;
+      noteFailure(f, reason, wranglerErrorLine(r), "upload failed");
+      if (reason === "access") break;
       continue;
     }
     // Exit zero is not acceptance: compare the actual stored copy before archiving the source.
@@ -485,10 +554,8 @@ function artDelivery(file, date) {
     const readback = wrangler(["r2", "object", "get", key, "--file", stored, "--remote"]);
     if (readback.status !== 0 || !fs.existsSync(stored) || !fs.readFileSync(stored).equals(buf)) {
       const reason = readback.status !== 0 ? wranglerFailure(readback) : "mismatch";
-      lines.push(`- ${f}: stored-copy verification failed (${reason}); original retained${reason === "transient" ? "; delivery remains pending" : "; no automatic retry"}`);
-      log(`art verification ${f}: ${reason}; evidence retained at ${verifyDir}`);
-      deliveryState = reason === "transient" ? false : "blocked";
-      if (deliveryState === "blocked") break;
+      noteFailure(f, reason, readback.status !== 0 ? wranglerErrorLine(readback) : "", "stored-copy verification failed", verifyDir);
+      if (reason === "access") break;
       continue;
     }
     fs.rmSync(verifyDir, { recursive: true, force: true });
@@ -505,7 +572,10 @@ function artDelivery(file, date) {
   const when = date === tomorrow ? "Tonight's 23:35 run puts them on the panels for tomorrow." : "The 00:35 run tonight puts them on the panels; until then today's pictures stay.";
   reply(`art-received-${date}`, `FYI: reply to ${file}\n\n${lines.join("\n")}\n\n${when}`);
   log(`art delivery ${date}: ${lines.join(" | ")}`);
-  return deliveryState;
+  const detail = failures.join(" | ");
+  if (hardStop || (blocked && !pending)) return { state: "blocked", detail };
+  if (pending) return { state: "pending", detail };
+  return { state: "handled" };
 }
 
 // ---------------------------------------------------------------- weekly chapter
