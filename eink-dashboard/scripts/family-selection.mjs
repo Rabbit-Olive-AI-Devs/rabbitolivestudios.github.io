@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {pythonBin} from './eink-paths.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = () => { throw new Error('family helper unavailable'); };
@@ -53,7 +54,7 @@ function lookupPlace(lat, lon, home) {
   if (lat == null || lon == null) return 'Family';
   const script = fileURLToPath(new URL('./family-pick.py', import.meta.url));
   const cache = path.join(home, 'Library', 'Application Support', 'coelho-dashboard', 'places.json');
-  const run = spawnSync('python3', ['-I', script, '--resolve-place', String(lat), String(lon), '--places-cache', cache], {encoding:'utf8', timeout:20000});
+  const run = spawnSync(pythonBin(), ['-I', script, '--resolve-place', String(lat), String(lon), '--places-cache', cache], {encoding:'utf8', timeout:20000});
   const place = run.status === 0 ? String(run.stdout || '').trim() : '';
   return validPlace(place) ? place : 'Family';
 }

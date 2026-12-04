@@ -1,7 +1,7 @@
 """The series' painting engine (DECISIONS #74): lays textured brush strokes over a guide picture
 (the underpainting, drawn by code), coarse to fine, in a few painters' manners. numpy + PIL only.
 
-python3 -E -P painter.py <guide.png> <regions.png|auto> <oil|gouache|pixel> <out.png> [seed]
+/opt/homebrew/bin/python3 -E -P painter.py <guide.png> <regions.png|auto> <oil|gouache|pixel> <out.png> [seed]
 
 With "auto" the regions are the guide's main colour areas, so strokes stop at the edges of shapes.
 Claude's Prologue is painted in gouache; the oil and pixel manners are kept for style tests.

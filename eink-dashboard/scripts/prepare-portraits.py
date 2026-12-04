@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/opt/homebrew/bin/python3
 """Prepare the birthday reference photos for FLUX.2 (DECISIONS #85).
 
 FLUX.2 klein takes up to four reference images, each smaller than 512x512. Shrinking a whole
@@ -15,8 +15,8 @@ the phone's rotation flag, so some references reached the model sideways. This s
 
 Photos never enter the repo (photos/ is gitignored). Run with Pillow, macOS only:
 
-  python3 -E -P scripts/prepare-portraits.py --src photos/portraits --out /tmp/portraits
-  python3 -E -P scripts/prepare-portraits.py --src photos/portraits --out /tmp/portraits --upload
+  /opt/homebrew/bin/python3 -E -P scripts/prepare-portraits.py --src photos/portraits --out /tmp/portraits
+  /opt/homebrew/bin/python3 -E -P scripts/prepare-portraits.py --src photos/portraits --out /tmp/portraits --upload
 
 --upload puts each prepared photo in R2 (bucket eink-birthday-photos, key portraits/{key}_{i}.jpg),
 replacing what is there; keep a copy of the old objects first.

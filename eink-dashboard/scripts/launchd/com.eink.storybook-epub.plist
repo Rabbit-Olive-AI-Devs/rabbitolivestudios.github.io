@@ -8,14 +8,14 @@
   Stop:    launchctl bootout gui/$(id -u)/com.eink.storybook-epub
   Logs:    ~/Library/Logs/eink-series/ (storybook.log, launchd-storybook-epub.log)
   Started through materialize-exec.py like the mailbox jobs (DECISIONS #72): older frames may be online-only. Node runs the
-  Python builder: macOS lets this job's Node read the Dropbox volume but refused the system Python started directly.
+  Python builder with Homebrew Python (DECISIONS #110), so the builder inherits this job's Dropbox access.
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.eink.storybook-epub</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/python3</string>
+    <string>/opt/homebrew/bin/python3</string>
     <string>/Users/tboliveira/Projetos/rabbitolivestudios.github.io/eink-dashboard/scripts/materialize-exec.py</string>
     <string>/opt/homebrew/bin/node</string>
     <string>/Users/tboliveira/Projetos/rabbitolivestudios.github.io/eink-dashboard/scripts/storybook.mjs</string>

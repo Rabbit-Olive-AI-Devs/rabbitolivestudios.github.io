@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/opt/homebrew/bin/python3
 """
 Family Memory (DECISIONS #92): which family photo to show on a date.
 
@@ -19,7 +19,7 @@ been shown, a new round starts and all of them are available again.
 
 Usage:
   cp "<library>/database/Photos.sqlite"* /tmp/photosdb/
-  python3 -E -P scripts/family-pick.py --db /tmp/photosdb/Photos.sqlite --date 2026-10-19 \
+  /opt/homebrew/bin/python3 -E -P scripts/family-pick.py --db /tmp/photosdb/Photos.sqlite --date 2026-10-19 \
     --people photos/portraits/people.json --shown ~/.config/eink/family-shown.json
 
 The local receipt may carry coordinates. What leaves the Mac is photo.json:
