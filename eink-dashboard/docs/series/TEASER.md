@@ -129,8 +129,8 @@ export TEASER_DIR=~/series-work/teaser-v2
 B=/Applications/Blender.app/Contents/MacOS/Blender
 for s in cold arrival jump wide; do $B -b --factory-startup -P scripts/series-teaser/blender/lantern.py -- render $s; done
 ffmpeg -i "$TEASER_DIR/long-drift-suno-A.m4a" -ar 48000 -ac 2 "$TEASER_DIR/suno-A.wav"
-python3 -E -P scripts/series-teaser/teaser.py audio "$TEASER_DIR/suno-A.wav"     # -> score-v2.wav
-python3 -E -P scripts/series-teaser/teaser.py frames                             # -> frames/
+/opt/homebrew/bin/python3 -E -P scripts/series-teaser/teaser.py audio "$TEASER_DIR/suno-A.wav"     # -> score-v2.wav
+/opt/homebrew/bin/python3 -E -P scripts/series-teaser/teaser.py frames                             # -> frames/
 ffmpeg -framerate 24 -i "$TEASER_DIR/frames/f%05d.jpg" -i "$TEASER_DIR/score-v2.wav" -af loudnorm=I=-16:TP=-1.5 \
   -c:v libx264 -b:v 7M -maxrate 10M -bufsize 14M -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 \
   -movflags +faststart -shortest the-long-drift-teaser-v2.mp4
@@ -163,7 +163,7 @@ Mac mini's memory.
 2. **Check Dropbox has synced** `00_SHARED_INBOX/series/teaser/` (the assets, v1 and `score-v1.wav`).
    On the MacBook the Dropbox folder is likely `~/Library/CloudStorage/Dropbox/` or `~/Dropbox/`, not
    the Mac mini's external SSD.
-3. **Tools:** `brew install ffmpeg` and `python3 -m pip install numpy pillow`. Blender open with its
+3. **Tools:** `brew install ffmpeg` and `/opt/homebrew/bin/python3 -m pip install numpy pillow`. Blender open with its
    MCP add-on running, and the Blender MCP connected in Claude Code (`claude mcp list` shows it).
 4. **Start Claude** in `eink-dashboard/` (`claude`) and say: *"Read docs/series/TEASER.md and make
    teaser v2 with Blender. Assets are in my Dropbox at …/series/teaser/assets."* The session reads

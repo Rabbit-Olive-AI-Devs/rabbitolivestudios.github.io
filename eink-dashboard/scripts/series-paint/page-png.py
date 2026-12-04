@@ -1,4 +1,4 @@
-"""Pull the picture out of a built series page, to look at it: python3 -E -P page-png.py <page.html> <out.png>"""
+"""Pull the picture out of a built series page, to look at it: /opt/homebrew/bin/python3 -E -P page-png.py <page.html> <out.png>"""
 import base64
 import re
 import sys

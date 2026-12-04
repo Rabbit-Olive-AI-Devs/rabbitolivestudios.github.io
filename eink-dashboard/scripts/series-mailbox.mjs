@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { agentConfig, runAgent } from "./agent-run.mjs";
-import { einkPaths } from "./eink-paths.mjs";
+import { einkPaths, HOMEBREW_PYTHON } from "./eink-paths.mjs";
 import { familyPhoto as selectFamilyPhoto } from "./family-selection.mjs";
 
 const require = createRequire(import.meta.url);
@@ -598,7 +598,7 @@ function cmdWeekly() {
   log(`weekly: writing season ${due.season} chapter ${due.chapter} (airs ${due.airs})`);
   const ok = agent("chapter.md", { SEASON: String(due.season), CHAPTER: String(due.chapter), AIRS: due.airs, PACKAGE: pkg, OUT: out, REPO, MAILBOX }, {
     claudeTools: ["Read", "Glob", "Grep", ...writeTo(WORK), `Bash(node:*)`, `Bash(npm --prefix ${REPO} run series -- build:*)`,
-      `Bash(python3 -E -P ${REPO}/scripts/series-paint/:*)`],
+      `Bash(${HOMEBREW_PYTHON} -E -P ${REPO}/scripts/series-paint/:*)`],
     write: [WORK],
   }, `chapter-s${due.season}-c${due.chapter}`);
   // Story must never reach the public repo: any change there stops the weekly run cold.

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/opt/homebrew/bin/python3
 """Pick birthday reference photos from the owner's Photos library (DECISIONS #87).
 
 Apple Photos already knows who is in each picture (the People album) and, per face, its size,
@@ -20,7 +20,7 @@ A person then chooses up to four, copies them to photos/portraits/<key>_0..3.jpg
 `npm run upload-photos`. Photos never enter the repo.
 
   cp "<library>/database/Photos.sqlite"* /tmp/photosdb/
-  python3 -E -P scripts/pick-portraits-from-photos.py --db /tmp/photosdb/Photos.sqlite \
+  /opt/homebrew/bin/python3 -E -P scripts/pick-portraits-from-photos.py --db /tmp/photosdb/Photos.sqlite \
     --library "/Volumes/SamsungSSD/Pictures/Photos Library.photoslibrary" --out /tmp/candidates
 """
 import argparse

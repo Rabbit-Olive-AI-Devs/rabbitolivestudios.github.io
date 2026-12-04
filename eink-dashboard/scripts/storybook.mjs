@@ -35,7 +35,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { einkPaths } from "./eink-paths.mjs";
+import { einkPaths, pythonBin } from "./eink-paths.mjs";
 
 const require = createRequire(import.meta.url);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -389,9 +389,9 @@ async function main() {
     process.exit(r === "skip" ? 1 : 0);
   }
   if (cmd === "epub") {
-    // Python started from here, not by launchd: macOS grants this job's Node access to the Dropbox
-    // volume, and a child inherits it; the system Python started directly is refused.
-    execFileSync("/usr/bin/python3", ["-I", path.join(REPO, "scripts", "storybook-epub.py")], { stdio: "inherit" });
+    // Started from this Node process so the builder inherits the job's Dropbox access (DECISIONS #95).
+    // pythonBin() is Homebrew Python. launchd must not start Apple's shim (DECISIONS #110).
+    execFileSync(pythonBin(), ["-I", path.join(REPO, "scripts", "storybook-epub.py")], { stdio: "inherit" });
     return;
   }
   if (cmd === "annotate") {

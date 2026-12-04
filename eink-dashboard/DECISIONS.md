@@ -4834,3 +4834,16 @@ The same check runs again on the cropped panel inside `renderScene` (776×346 fo
 **Export and approve.** `export` writes `matteChecked: true`, `minContentFraction`, `pageDims`, `matteFlags` and `borderFlags` into `MANIFEST.json`. It does not write `READY` when a flag is set. `approve` decodes the pages it just read back from R2, runs the same panel check, and refuses the revision when `matteApprovalBlock` reports a flag. A dark full-bleed sky is not a flag: the stars and the gradient keep the edge variance up, and there is no inset rectangle.
 
 **Limits.** Not deployed. No cache-key bump: the Worker still only reads finished pages. No season picture is in this commit; the regression fixtures are synthetic.
+
+## 110. Launchd jobs use Homebrew Python, not Apple's shim (2026-12-04)
+
+**Failure.** After an Xcode update, `/usr/bin/python3` is Apple's license shim and exits 69 before it runs a script. launchd's default PATH is `/usr/bin:/bin:/usr/sbin:/sbin`, so a bare `python3` is that shim. The live LaunchAgents on the MacBook were pointed at `/opt/homebrew/bin/python3` by hand. The repo templates still started the shim, and `scripts/launchd/install.sh` rewrote the repo, Dropbox, node and home but not Python, so the next install would have put the shim back. `storybook.mjs epub` also called `/usr/bin/python3` itself, so the 00:15 EPUB rebuild would fail even with the plist already on Homebrew Python.
+
+**Decision.** This supersedes which interpreter #92, #95 and the installer in #99 name. The `-I` flag from #92 and the Node-started builder from #95 stay. Those records stay as written.
+
+- Every plist under `scripts/launchd/` uses `/opt/homebrew/bin/python3` as `ProgramArguments[0]`, then `materialize-exec.py`, then Node.
+- `install.sh` rewrites a `<string>/usr/bin/python3</string>` to that Homebrew path and refuses to install a plist that still has it. A template that already names Homebrew Python stays on that path. It does not resolve `python3` from PATH.
+- Node spawns use `scripts/eink-paths.mjs`. `pythonBin()` is what `storybook.mjs epub` and the family place lookup in `family-selection.mjs` exec. `HOMEBREW_PYTHON` is the weekly painter allowlist in `series-mailbox.mjs`, and `scripts/series-agent/chapter.md` tells the writer the same absolute path. Under launchd (default PATH, an empty PATH, or `XPC_SERVICE_NAME`) `pythonBin()` always returns `/opt/homebrew/bin/python3`, even if that file is missing. In a dev shell it prefers Homebrew when that file exists, otherwise the first `python3` on PATH. On macOS that search skips `/usr/bin/python3`.
+- Scripts a job may exec directly keep a Homebrew shebang: `storybook-epub.py`, `materialize-exec.py`, `family-pick.py`. The EPUB builder is still started by Node, so it inherits the job's Dropbox access (#95). The flags stay `-I` or `-E -P` as each caller already used. Manual photo and teaser commands in the repo name the same interpreter.
+
+**Limits.** No Worker deploy, version bump, cache-key change, scheduler change, or edit to Jarvis/Hermes. The installed agents were already edited on the Mac; this commit makes the repo match them. `install.sh --load` is what copies the templates into `~/Library/LaunchAgents` again.

@@ -24,6 +24,8 @@ All local times use America/Chicago and follow daylight saving time.
 | `com.eink.storybook` | Every 10 minutes; also at load | Archive a new aired desk-story moment and publish the private web-book index; skip moments already kept. |
 | `com.eink.storybook-epub` | Daily 00:15 | Rebuild the EPUB from archived frames. |
 
+Each of these LaunchAgents starts at `/opt/homebrew/bin/python3` (`scripts/materialize-exec.py`, then Node). `scripts/launchd/install.sh` rewrites a template that still names Apple's `/usr/bin/python3` to that Homebrew path, so a reinstall cannot put the Xcode license shim back (DECISIONS #110). The 00:15 EPUB rebuild and the family place lookup spawn the same interpreter. A bare `python3` is not enough: launchd's default PATH is `/usr/bin:/bin:/usr/sbin:/sbin`.
+
 The old `series-weekly` chapter-authoring job stays retired. Long Drift chapter production belongs to the existing Jarvis coordinator, not a second chapter scheduler.
 
 ## Six Hermes cron jobs

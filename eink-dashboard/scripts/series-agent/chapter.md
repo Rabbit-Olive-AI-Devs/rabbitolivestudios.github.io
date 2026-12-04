@@ -20,7 +20,7 @@ Continue exactly where the season stands:
   no canon characters, grown-up tone without gore (SHOWRUNNER.md), original Force-users only as guests.
 - Draw in the look Thiago approved for the Prologue: GOUACHE. Each picture is drawn by your code as
   an underpainting (flat shapes, light and shadow, as in the existing scripts), then painted with
-  the engine: `python3 -E -P {{REPO}}/scripts/series-paint/painter.py <underpainting.png> auto gouache <picture.png>`.
+  the engine: `/opt/homebrew/bin/python3 -E -P {{REPO}}/scripts/series-paint/painter.py <underpainting.png> auto gouache <picture.png>`.
   The painted picture is what goes in the package. Gouache is the Prologue's base look; a scene
   may change look to mark a story layer (a memory, a legend, a dream), at most once per beat and
   with a reason, following the reference guides in
@@ -37,7 +37,7 @@ How to run things (your shell access is limited on purpose):
   `npm --prefix {{REPO}} run series -- build {{PACKAGE}} --chapter {{CHAPTER}} --out {{OUT}}`
   Fix every listed problem and rerun until it prints "... pages for chapters {{CHAPTER}} written".
 - Then LOOK at all 25 scenes: each page in {{OUT}}/series/ is an HTML file with the picture inside;
-  pull it out with `python3 -E -P {{REPO}}/scripts/series-paint/page-png.py <page.html> <out.png>`
+  pull it out with `/opt/homebrew/bin/python3 -E -P {{REPO}}/scripts/series-paint/page-png.py <page.html> <out.png>`
   (write the png under {{OUT}}) and read it. Every panel gets this same full-colour page and
   converts it itself (DECISIONS #73). Fix anything that reads badly.
 

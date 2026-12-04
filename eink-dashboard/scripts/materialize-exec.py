@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/opt/homebrew/bin/python3
 """Run a program with permission to download Dropbox online-only files (DECISIONS #72).
 
 Dropbox keeps files "online-only" as APFS dataless files. A program started from Terminal
@@ -7,7 +7,7 @@ EDEADLK ("Unknown system error -11" in Node). This sets the process's I/O policy
 materialize dataless files, then replaces itself with the real program, whose children
 (the import tool, sips, claude) inherit the policy.
 
-    /usr/bin/python3 materialize-exec.py /opt/homebrew/bin/node series-mailbox.mjs run
+    /opt/homebrew/bin/python3 materialize-exec.py /opt/homebrew/bin/node series-mailbox.mjs run
 """
 import ctypes
 import os

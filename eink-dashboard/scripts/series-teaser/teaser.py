@@ -1,10 +1,10 @@
 """The Long Drift: the 60-second series teaser, drawn and scored by code (DECISIONS #77,
 docs/series/TEASER.md). numpy + PIL; ffmpeg joins the result.
 
-  TEASER_DIR=~/series-work/teaser python3 -E -P teaser.py audio     -> score.wav (48 kHz stereo)
-  TEASER_DIR=... python3 -E -P teaser.py audio bed.wav               -> score-v2.wav: the hits over a music track
-  TEASER_DIR=~/series-work/teaser python3 -E -P teaser.py frames    -> frames/f00000.jpg ... (1920x1080, 24 fps)
-  TEASER_DIR=~/series-work/teaser python3 -E -P teaser.py still 21  -> still.jpg at 21 s, to check a moment
+  TEASER_DIR=~/series-work/teaser /opt/homebrew/bin/python3 -E -P teaser.py audio     -> score.wav (48 kHz stereo)
+  TEASER_DIR=... /opt/homebrew/bin/python3 -E -P teaser.py audio bed.wav               -> score-v2.wav: the hits over a music track
+  TEASER_DIR=~/series-work/teaser /opt/homebrew/bin/python3 -E -P teaser.py frames    -> frames/f00000.jpg ... (1920x1080, 24 fps)
+  TEASER_DIR=~/series-work/teaser /opt/homebrew/bin/python3 -E -P teaser.py still 21  -> still.jpg at 21 s, to check a moment
   ffmpeg -framerate 24 -i frames/f%05d.jpg -i score.wav -c:v libx264 -b:v 7M -maxrate 10M -bufsize 14M \
          -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart -shortest teaser.mp4
 

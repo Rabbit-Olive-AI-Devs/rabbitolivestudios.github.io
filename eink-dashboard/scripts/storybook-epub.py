@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/opt/homebrew/bin/python3
 """
 Builds the desk story book (DECISIONS #95) as an EPUB from the frames the storybook job saved
 in Dropbox: one chapter per day, one frame per story moment (the first one saved for it, by the
@@ -7,7 +7,7 @@ scene) match the last kept frame's is the same moment again and is left out: row
 engine could not say the moment carry no key, and repeated what was already showing. Prints counts only: the story is
 a surprise (#93). Runs every night (com.eink.storybook-epub) and by hand; reads only Dropbox.
 
-    python3 -I scripts/storybook-epub.py [FOLDER] [OUT.epub]   (-I: also runs on the system Python 3.9)
+    /opt/homebrew/bin/python3 -I scripts/storybook-epub.py [FOLDER] [OUT.epub]   (-I: ignore user site-packages)
 """
 
 import json
